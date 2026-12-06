@@ -7,6 +7,9 @@ __pycache__/
 .coverage
 coverage.xml
 htmlcov/
+build/
+dist/
+*.egg-info/
 data/
 *.sqlite
 *.sqlite3
