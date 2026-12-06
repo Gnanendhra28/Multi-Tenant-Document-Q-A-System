@@ -6,10 +6,15 @@ import { ThemeProvider } from "@/lib/theme";
 
 export const metadata: Metadata = {
   title: "Document Intelligence | Enterprise Multi-Tenant Q&A",
-  description: "Tenant-isolated hybrid retrieval, verified citations, and LLM governance console.",
+  description:
+    "Tenant-isolated hybrid retrieval, verified citations, and LLM governance console.",
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default function RootLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
   return (
     <html lang="en" className="dark" suppressHydrationWarning>
       <body className="min-h-screen bg-[var(--bg-app)] text-[var(--text-primary)] antialiased selection:bg-[var(--accent-soft)] selection:text-[var(--text-primary)]">

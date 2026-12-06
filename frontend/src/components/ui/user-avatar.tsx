@@ -8,7 +8,10 @@ export function UserAvatar({
   username: string;
   className?: string;
 }) {
-  const parts = username.trim().split(/[\s._-]+/).filter(Boolean);
+  const parts = username
+    .trim()
+    .split(/[\s._-]+/)
+    .filter(Boolean);
   const initials =
     parts.length >= 2
       ? `${parts[0][0]}${parts[1][0]}`.toUpperCase()

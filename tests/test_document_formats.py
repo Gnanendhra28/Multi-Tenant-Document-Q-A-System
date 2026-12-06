@@ -62,9 +62,10 @@ def _make_pptx(slides_spec: list[dict]) -> bytes:
             continue
         slide = prs.slides.add_slide(title_layout if spec.get("title") else blank_layout)
         if spec.get("title"):
+            assert slide.shapes.title is not None
             slide.shapes.title.text = spec["title"]
-            body_tf = slide.placeholders[1].text_frame
-            body_tf.text = spec.get("body", "")
+            placeholder = slide.placeholders[1]
+            placeholder.text_frame.text = spec.get("body", "")  # type: ignore[attr-defined]  # python-pptx stub BaseShape omits text_frame
         elif spec.get("body"):
             tb = slide.shapes.add_textbox(Inches(1), Inches(1), Inches(4), Inches(1))
             tb.text_frame.text = spec["body"]

@@ -281,15 +281,30 @@ export interface PlatformTenantUserItem {
 }
 
 export interface PlatformProvisionResponse {
-  tenant: { id: string; name: string; status: TenantStatus; created_at: number };
-  company_admin: { id: string; username: string; role: "company_admin"; status: "pending" };
+  tenant: {
+    id: string;
+    name: string;
+    status: TenantStatus;
+    created_at: number;
+  };
+  company_admin: {
+    id: string;
+    username: string;
+    role: "company_admin";
+    status: "pending";
+  };
   activation_token: string;
   expires: number;
 }
 
 export interface PlatformReplaceAdminResponse {
   tenant_id: string;
-  company_admin: { id: string; username: string; role: "company_admin"; status: "pending" };
+  company_admin: {
+    id: string;
+    username: string;
+    role: "company_admin";
+    status: "pending";
+  };
   activation_token: string;
   expires: number;
 }

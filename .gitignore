@@ -1,26 +1,47 @@
+
+# Python virtual environments
 .venv/
+venv/
+
+# Python caches
 __pycache__/
 *.py[cod]
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+
+# Coverage
 .coverage
 coverage.xml
 htmlcov/
+coverage/
+
+# Build artifacts
 build/
 dist/
 *.egg-info/
+
+# Local data and databases
 data/
 *.sqlite
 *.sqlite3
 *.db
+
+# Temporary files and logs
 *.log
 *.tmp
+
+# OS files
 .DS_Store
+
+# Frontend dependencies and generated output
 frontend/node_modules/
 frontend/.next/
 frontend/out/
+frontend/coverage/
 frontend/tsconfig.tsbuildinfo
+
+# Environment files
 .env
 .env.*
 !.env.example

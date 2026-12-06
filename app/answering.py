@@ -150,13 +150,13 @@ class OpenAICompatibleProvider(LLMProvider):
 
     def __init__(
         self,
-        model,
-        api_key,
-        base_url="https://api.openai.com/v1",
-        timeout=20,
-        retries=2,
-        temperature=0,
-        max_output_tokens=500,
+        model: str,
+        api_key: str | None,
+        base_url: str = "https://api.openai.com/v1",
+        timeout: float = 20.0,
+        retries: int = 2,
+        temperature: float = 0.0,
+        max_output_tokens: int = 500,
         *,
         connect_timeout: float | None = None,
         provider_name: str = "openai",
@@ -1235,7 +1235,7 @@ class RAGOrchestrator:
             finally:
                 in_tok = usage.input_tokens if usage.input_tokens is not None else (sys_tokens + q_tokens + comp_tokens)
                 out_tok = usage.output_tokens if usage.output_tokens is not None else (
-                    estimate_tokens(result.output.answer) if result is not None else 0
+                    estimate_tokens(result.output.answer) if (result is not None and result.output is not None) else 0
                 )
                 est_cost = record_usage(
                     self.retrieval.path,
@@ -1260,13 +1260,20 @@ class RAGOrchestrator:
                 )
 
             self.last_generation_ms = latency
-            ids = result.output.evidence_chunk_ids
+            if result is None or result.output is None:
+                raise LLMProviderError(
+                    "LLM provider returned empty structured output",
+                    code="invalid_output",
+                    retryable=False,
+                )
+            output = result.output
+            ids = output.evidence_chunk_ids
             contradictory = confidence.conflicting
             if contradictory:
                 ids = [hit["chunk_id"] for hit in selected]
             elif num_comp.status == "computed" and num_comp.source_chunk_ids:
                 ids = list(dict.fromkeys([*ids, *num_comp.source_chunk_ids]))
-            if contradictory or not result.output.insufficient_evidence:
+            if contradictory or not output.insufficient_evidence:
                 allowed = {hit["chunk_id"]: hit["content"] for hit in selected}
                 try:
                     with connect(self.retrieval.path, tenant_id=tenant) as db:
@@ -1278,7 +1285,7 @@ class RAGOrchestrator:
                     if contradictory:
                         status, answer = "conflicting", "The retrieved sources disagree on the value."
                     else:
-                        candidate_answer = result.output.answer
+                        candidate_answer = output.answer
                         verified_calcs: set[str] = set()
                         if num_comp.status == "computed" and num_comp.formatted_answer:
                             verified_calcs.add(num_comp.formatted_answer)

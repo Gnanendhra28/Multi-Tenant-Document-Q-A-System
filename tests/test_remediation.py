@@ -73,8 +73,9 @@ def _pptx_bytes(slides: list[tuple[str, str]]) -> bytes:
     layout = prs.slide_layouts[1]
     for title, body in slides:
         slide = prs.slides.add_slide(layout)
+        assert slide.shapes.title is not None
         slide.shapes.title.text = title
-        slide.placeholders[1].text = body
+        slide.placeholders[1].text = body  # type: ignore[attr-defined]  # python-pptx stub BaseShape omits text property
     buf = BytesIO()
     prs.save(buf)
     return buf.getvalue()
@@ -475,12 +476,14 @@ def test_redis_ask_cache_ttl_eviction_shutdown_and_stale_heartbeat(tmp_path, mon
     c1.put("tenant-a:1:k1", {"answer": "alpha"})
     c1.put("tenant-a:1:k2", {"answer": "beta"})
     c1.put("tenant-a:1:k3", {"answer": "gamma"})  # evicts k1 from local LRU of c1
-    assert c1.get("tenant-a:1:k1")["answer"] == "alpha"  # fetched cleanly from shared SimRedis
+    hit1 = c1.get("tenant-a:1:k1")
+    assert hit1 is not None and hit1["answer"] == "alpha"  # fetched cleanly from shared SimRedis
     assert c2.get("tenant-b:1:k1") is None  # strict tenant prefix isolation
 
     short_cache = AskCache(max_entries=4, ttl_seconds=0.05, use_redis=False)
     short_cache.put("t:1:short", {"answer": "ephemeral"})
-    assert short_cache.get("t:1:short")["answer"] == "ephemeral"
+    hit_short = short_cache.get("t:1:short")
+    assert hit_short is not None and hit_short["answer"] == "ephemeral"
     time.sleep(0.08)
     assert short_cache.get("t:1:short") is None  # expired deterministically
 

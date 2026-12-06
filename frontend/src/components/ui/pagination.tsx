@@ -35,9 +35,13 @@ export function Pagination({
       )}
     >
       <span className="tabular-nums">
-        Showing <span className="font-medium text-[var(--text-primary)]">{start}</span>–
+        Showing{" "}
+        <span className="font-medium text-[var(--text-primary)]">{start}</span>–
         <span className="font-medium text-[var(--text-primary)]">{end}</span> of{" "}
-        <span className="font-medium text-[var(--text-primary)]">{totalItems}</span> {itemLabel}
+        <span className="font-medium text-[var(--text-primary)]">
+          {totalItems}
+        </span>{" "}
+        {itemLabel}
       </span>
 
       {totalPages > 1 && (

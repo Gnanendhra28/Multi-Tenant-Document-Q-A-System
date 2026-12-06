@@ -67,7 +67,9 @@ export function ProtectedRoute({
         setConfirmPassword("");
         await refreshSession();
       } catch (err) {
-        setPwError(err instanceof ApiClientError ? err.detail : "Password update failed");
+        setPwError(
+          err instanceof ApiClientError ? err.detail : "Password update failed",
+        );
       } finally {
         setSavingPw(false);
       }
@@ -77,18 +79,27 @@ export function ProtectedRoute({
       <div className="flex min-h-screen items-center justify-center bg-[var(--bg-app)] p-6 text-[var(--text-primary)]">
         <div className="w-full max-w-md rounded-[10px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6">
           <div className="flex items-center gap-2.5">
-            <KeyRound className="h-5 w-5 text-[var(--accent)]" aria-hidden="true" />
-            <h1 className="text-[16px] font-semibold">Password Update Required</h1>
+            <KeyRound
+              className="h-5 w-5 text-[var(--accent)]"
+              aria-hidden="true"
+            />
+            <h1 className="text-[16px] font-semibold">
+              Password Update Required
+            </h1>
           </div>
           <p className="mt-2 text-[13px] text-[var(--text-secondary)]">
-            Your account requires a password update before accessing the workspace.
+            Your account requires a password update before accessing the
+            workspace.
           </p>
           {pwError && (
             <Alert variant="danger" className="mt-4">
               {pwError}
             </Alert>
           )}
-          <form onSubmit={handleForcePasswordChange} className="mt-4 space-y-3.5">
+          <form
+            onSubmit={handleForcePasswordChange}
+            className="mt-4 space-y-3.5"
+          >
             <div className="space-y-1.5">
               <Label htmlFor="force-cur-pw">Current Password</Label>
               <Input
@@ -141,11 +152,19 @@ export function ProtectedRoute({
             </h1>
           </div>
           <p className="mt-3 text-[13px] leading-relaxed text-[var(--text-secondary)]">
-            Your current role (<span className="font-semibold text-[var(--text-primary)]">{user.role}</span>) does not
-            permit access to this administrative route. Authorization is enforced server-side.
+            Your current role (
+            <span className="font-semibold text-[var(--text-primary)]">
+              {user.role}
+            </span>
+            ) does not permit access to this administrative route. Authorization
+            is enforced server-side.
           </p>
           <div className="mt-5">
-            <Button variant="outline" size="sm" onClick={() => router.push("/dashboard")}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => router.push("/dashboard")}
+            >
               Return to Overview
             </Button>
           </div>

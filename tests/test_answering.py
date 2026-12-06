@@ -11,7 +11,7 @@ def test_mock_provider_selects_evidence_and_abstains():
 def test_schemas_reject_extra_citation_fields():
     import pytest
     with pytest.raises(Exception):
-        Citation(document_id="d", document_title="t", chunk_id="c", excerpt="x", page_number=None, tenant_id="bad")
+        Citation.model_validate({"document_id": "d", "document_title": "t", "chunk_id": "c", "excerpt": "x", "page_number": None, "tenant_id": "bad"})
 
 
 def test_mock_provider_environment(monkeypatch):

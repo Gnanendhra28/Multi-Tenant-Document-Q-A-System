@@ -9,25 +9,38 @@ export function verifySameOriginCsrf(req: NextRequest): NextResponse | null {
   }
   const fetchSite = req.headers.get("sec-fetch-site");
   if (fetchSite === "cross-site") {
-    return NextResponse.json({ detail: "Cross-site request rejected" }, { status: 403 });
+    return NextResponse.json(
+      { detail: "Cross-site request rejected" },
+      { status: 403 },
+    );
   }
   const sourceHeader = req.headers.get("origin") || req.headers.get("referer");
   if (!sourceHeader) {
     return null;
   }
   const expectedHost =
-    (process.env.QA_TRUST_PROXY_HEADERS === "1" ? req.headers.get("x-forwarded-host") : null) ||
-    req.headers.get("host");
+    (process.env.QA_TRUST_PROXY_HEADERS === "1"
+      ? req.headers.get("x-forwarded-host")
+      : null) || req.headers.get("host");
   if (!expectedHost) {
-    return NextResponse.json({ detail: "Host header required" }, { status: 400 });
+    return NextResponse.json(
+      { detail: "Host header required" },
+      { status: 400 },
+    );
   }
   try {
     const sourceHost = new URL(sourceHeader).host;
     if (sourceHost !== expectedHost) {
-      return NextResponse.json({ detail: "Cross-origin request rejected" }, { status: 403 });
+      return NextResponse.json(
+        { detail: "Cross-origin request rejected" },
+        { status: 403 },
+      );
     }
   } catch {
-    return NextResponse.json({ detail: "Invalid Origin header" }, { status: 400 });
+    return NextResponse.json(
+      { detail: "Invalid Origin header" },
+      { status: 400 },
+    );
   }
   return null;
 }
@@ -62,9 +75,13 @@ export function authCookieOptions(req: NextRequest, maxAge: number) {
   };
 }
 
-export function forwardedClientHeaders(req: NextRequest, extra: Record<string, string> = {}): Record<string, string> {
+export function forwardedClientHeaders(
+  req: NextRequest,
+  extra: Record<string, string> = {},
+): Record<string, string> {
   const headers: Record<string, string> = { ...extra };
-  const xff = req.headers.get("x-forwarded-for") || req.headers.get("x-real-ip");
+  const xff =
+    req.headers.get("x-forwarded-for") || req.headers.get("x-real-ip");
   if (xff) {
     headers["X-Forwarded-For"] = xff;
   }

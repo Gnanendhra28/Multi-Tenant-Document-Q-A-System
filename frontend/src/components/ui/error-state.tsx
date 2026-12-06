@@ -25,7 +25,10 @@ export function ErrorState({
       )}
     >
       <div className="flex items-start gap-2.5">
-        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--danger)]" aria-hidden="true" />
+        <AlertCircle
+          className="mt-0.5 h-4 w-4 shrink-0 text-[var(--danger)]"
+          aria-hidden="true"
+        />
         <div>
           <div className="text-[13px] font-medium text-[#fecaca]">{title}</div>
           <p className="text-[12px] text-[#fca5a5]/90">{message}</p>

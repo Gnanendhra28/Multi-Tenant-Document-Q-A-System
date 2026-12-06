@@ -91,11 +91,13 @@ def _make_pptx_fixture(company: str, fact: str) -> bytes:
     prs = Presentation()
     prs.core_properties.title = f"{company} Architecture Deck"
     slide1 = prs.slides.add_slide(prs.slide_layouts[1])
+    assert slide1.shapes.title is not None
     slide1.shapes.title.text = f"{company} Overview"
-    slide1.placeholders[1].text_frame.text = f"Primary workspace presentation for {company}."
+    slide1.placeholders[1].text_frame.text = f"Primary workspace presentation for {company}."  # type: ignore[attr-defined]  # python-pptx stub BaseShape omits text_frame
     slide2 = prs.slides.add_slide(prs.slide_layouts[1])
+    assert slide2.shapes.title is not None
     slide2.shapes.title.text = f"{company} Operations Target"
-    slide2.placeholders[1].text_frame.text = fact
+    slide2.placeholders[1].text_frame.text = fact  # type: ignore[attr-defined]  # python-pptx stub BaseShape omits text_frame
     buf = BytesIO()
     prs.save(buf)
     return buf.getvalue()

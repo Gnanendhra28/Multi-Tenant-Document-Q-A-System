@@ -24,15 +24,24 @@ export async function POST(req: NextRequest) {
 
     if (body.mode === "token") {
       if (!body.token || typeof body.token !== "string" || !body.token.trim()) {
-        return noStore(NextResponse.json({ detail: "Tenant key is required" }, { status: 422 }));
+        return noStore(
+          NextResponse.json(
+            { detail: "Tenant key is required" },
+            { status: 422 },
+          ),
+        );
       }
       const keyRes = await fetch(`${BACKEND_URL}/v1/auth/tenant-key`, {
         method: "POST",
-        headers: forwardedClientHeaders(req, { "Content-Type": "application/json" }),
+        headers: forwardedClientHeaders(req, {
+          "Content-Type": "application/json",
+        }),
         body: JSON.stringify({ tenant_key: body.token.trim() }),
       });
       if (!keyRes.ok) {
-        const err = await keyRes.json().catch(() => ({ detail: "Invalid tenant credential" }));
+        const err = await keyRes
+          .json()
+          .catch(() => ({ detail: "Invalid tenant credential" }));
         return noStore(NextResponse.json(err, { status: keyRes.status }));
       }
       const exchangeData = await keyRes.json();
@@ -41,7 +50,9 @@ export async function POST(req: NextRequest) {
     } else {
       const loginRes = await fetch(`${BACKEND_URL}/v1/login`, {
         method: "POST",
-        headers: forwardedClientHeaders(req, { "Content-Type": "application/json" }),
+        headers: forwardedClientHeaders(req, {
+          "Content-Type": "application/json",
+        }),
         body: JSON.stringify({
           tenant: body.tenant,
           username: body.username,
@@ -49,7 +60,9 @@ export async function POST(req: NextRequest) {
         }),
       });
       if (!loginRes.ok) {
-        const err = await loginRes.json().catch(() => ({ detail: "Invalid credentials" }));
+        const err = await loginRes
+          .json()
+          .catch(() => ({ detail: "Invalid credentials" }));
         return noStore(NextResponse.json(err, { status: loginRes.status }));
       }
       const loginData = await loginRes.json();
@@ -58,11 +71,15 @@ export async function POST(req: NextRequest) {
     }
 
     const meRes = await fetch(`${BACKEND_URL}/v1/me`, {
-      headers: forwardedClientHeaders(req, { Authorization: `Bearer ${bearerToken}` }),
+      headers: forwardedClientHeaders(req, {
+        Authorization: `Bearer ${bearerToken}`,
+      }),
       cache: "no-store",
     });
     if (!meRes.ok) {
-      const err = await meRes.json().catch(() => ({ detail: "Invalid credential" }));
+      const err = await meRes
+        .json()
+        .catch(() => ({ detail: "Invalid credential" }));
       return noStore(NextResponse.json(err, { status: meRes.status }));
     }
     const user = await meRes.json();
@@ -70,6 +87,11 @@ export async function POST(req: NextRequest) {
     store.set(QA_COOKIE_NAME, bearerToken, authCookieOptions(req, maxAge));
     return noStore(NextResponse.json({ user }, { status: 200 }));
   } catch {
-    return noStore(NextResponse.json({ detail: "Authentication service unavailable" }, { status: 503 }));
+    return noStore(
+      NextResponse.json(
+        { detail: "Authentication service unavailable" },
+        { status: 503 },
+      ),
+    );
   }
 }

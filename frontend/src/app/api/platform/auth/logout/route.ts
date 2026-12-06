@@ -1,6 +1,10 @@
 import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
-import { QA_PLATFORM_COOKIE_NAME, authCookieOptions, verifySameOriginCsrf } from "@/lib/bff-security";
+import {
+  QA_PLATFORM_COOKIE_NAME,
+  authCookieOptions,
+  verifySameOriginCsrf,
+} from "@/lib/bff-security";
 
 const BACKEND_URL = process.env.QA_API_URL || "http://127.0.0.1:8000";
 

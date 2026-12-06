@@ -10,7 +10,11 @@ export function LoadingSkeleton({
   className?: string;
 }) {
   return (
-    <div className={cn("space-y-2.5", className)} aria-busy="true" aria-label="Loading content">
+    <div
+      className={cn("space-y-2.5", className)}
+      aria-busy="true"
+      aria-label="Loading content"
+    >
       {Array.from({ length: rows }).map((_, idx) => (
         <Skeleton key={idx} className="h-10 w-full" />
       ))}

@@ -1,5 +1,12 @@
 import * as React from "react";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { LoadingSkeleton } from "@/components/ui/loading-skeleton";
 import { cn } from "@/lib/utils";
 
@@ -38,14 +45,22 @@ export function DataTable<T>({
   }
 
   return (
-    <div className={cn("overflow-hidden rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]", className)}>
+    <div
+      className={cn(
+        "overflow-hidden rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]",
+        className,
+      )}
+    >
       <Table>
         <TableHeader>
           <TableRow className="hover:bg-transparent">
             {columns.map((col) => (
               <TableHead
                 key={col.key}
-                className={cn(col.align === "right" && "text-right", col.className)}
+                className={cn(
+                  col.align === "right" && "text-right",
+                  col.className,
+                )}
               >
                 {col.header}
               </TableHead>
@@ -68,7 +83,10 @@ export function DataTable<T>({
                 {columns.map((col) => (
                   <TableCell
                     key={col.key}
-                    className={cn(col.align === "right" && "text-right", col.className)}
+                    className={cn(
+                      col.align === "right" && "text-right",
+                      col.className,
+                    )}
                   >
                     {col.render(row)}
                   </TableCell>

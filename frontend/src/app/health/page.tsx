@@ -54,13 +54,22 @@ export default function SystemHealthPage() {
     {
       label: "Tenant Database Scope",
       detail: "PostgreSQL RLS / SQLite availability",
-      status: data?.database ?? (healthQuery.isLoading ? "checking" : "unavailable"),
+      status:
+        data?.database ?? (healthQuery.isLoading ? "checking" : "unavailable"),
       icon: Database,
     },
     {
       label: "Tenant Ingestion Queue",
-      detail: data ? `${data.stale_jobs} stale queued job(s) in workspace` : "Workspace queue health",
-      status: data ? (data.stale_jobs > 0 ? "degraded" : "healthy") : healthQuery.isLoading ? "checking" : "unavailable",
+      detail: data
+        ? `${data.stale_jobs} stale queued job(s) in workspace`
+        : "Workspace queue health",
+      status: data
+        ? data.stale_jobs > 0
+          ? "degraded"
+          : "healthy"
+        : healthQuery.isLoading
+          ? "checking"
+          : "unavailable",
       icon: Activity,
     },
   ];
@@ -70,7 +79,10 @@ export default function SystemHealthPage() {
       <AppShell
         statusIndicator={
           data ? (
-            <StatusBadge status={toSemanticStatus(data.status)} label={`Tenant: ${data.status}`} />
+            <StatusBadge
+              status={toSemanticStatus(data.status)}
+              label={`Tenant: ${data.status}`}
+            />
           ) : healthQuery.isLoading ? (
             <StatusBadge status="loading" label="Checking health" />
           ) : (
@@ -89,7 +101,12 @@ export default function SystemHealthPage() {
               </>
             }
             actions={
-              <Button variant="outline" size="sm" onClick={() => healthQuery.refetch()} disabled={healthQuery.isFetching}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => healthQuery.refetch()}
+                disabled={healthQuery.isFetching}
+              >
                 <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                 Refresh
               </Button>
@@ -97,7 +114,10 @@ export default function SystemHealthPage() {
           />
 
           {healthQuery.error && (
-            <ErrorState message="Unable to load tenant health status." onRetry={() => healthQuery.refetch()} />
+            <ErrorState
+              message="Unable to load tenant health status."
+              onRetry={() => healthQuery.refetch()}
+            />
           )}
 
           {healthQuery.isLoading ? (
@@ -114,12 +134,20 @@ export default function SystemHealthPage() {
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex items-center gap-2 text-[13px] font-semibold">
-                          <Icon className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
+                          <Icon
+                            className="h-4 w-4 text-[var(--accent)]"
+                            aria-hidden="true"
+                          />
                           {sub.label}
                         </div>
-                        <StatusBadge status={toSemanticStatus(sub.status)} label={sub.status} />
+                        <StatusBadge
+                          status={toSemanticStatus(sub.status)}
+                          label={sub.status}
+                        />
                       </div>
-                      <p className="mt-2 text-[12px] text-[var(--text-secondary)]">{sub.detail}</p>
+                      <p className="mt-2 text-[12px] text-[var(--text-secondary)]">
+                        {sub.detail}
+                      </p>
                     </div>
                   );
                 })}
@@ -131,10 +159,22 @@ export default function SystemHealthPage() {
                   description="Per-company job queue counters (isolated from other tenants and platform internals)."
                 />
                 <div className="mt-4 grid gap-4 sm:grid-cols-4">
-                  <MetricCard label="Pending" value={formatNumber(data?.jobs.pending ?? 0)} />
-                  <MetricCard label="Processing" value={formatNumber(data?.jobs.processing ?? 0)} />
-                  <MetricCard label="Completed" value={formatNumber(data?.jobs.completed ?? 0)} />
-                  <MetricCard label="Failed" value={formatNumber(data?.jobs.failed ?? 0)} />
+                  <MetricCard
+                    label="Pending"
+                    value={formatNumber(data?.jobs.pending ?? 0)}
+                  />
+                  <MetricCard
+                    label="Processing"
+                    value={formatNumber(data?.jobs.processing ?? 0)}
+                  />
+                  <MetricCard
+                    label="Completed"
+                    value={formatNumber(data?.jobs.completed ?? 0)}
+                  />
+                  <MetricCard
+                    label="Failed"
+                    value={formatNumber(data?.jobs.failed ?? 0)}
+                  />
                 </div>
               </section>
             </>

@@ -9,24 +9,24 @@ CALIBRATED_PRODUCTION_CONFIDENCE_THRESHOLD = 0.45
 
 class Settings(BaseModel):
     env: Literal["development", "test", "production"] = "development"
-    chunk_size: int = Field(1000, ge=32, le=8000)
-    overlap: int = Field(120, ge=0)
-    max_bytes: int = Field(4_194_304, ge=1, le=32_000_000)
-    max_chars: int = Field(500_000, ge=1, le=2_000_000)
+    chunk_size: int = Field(default=1000, ge=32, le=8000)
+    overlap: int = Field(default=120, ge=0)
+    max_bytes: int = Field(default=4_194_304, ge=1, le=32_000_000)
+    max_chars: int = Field(default=500_000, ge=1, le=2_000_000)
     provider: Literal["local", "ollama"] = "local"
     model: str = "nomic-embed-text"
-    dimension: int = Field(384, ge=8, le=4096)
-    batch_size: int = Field(32, ge=1, le=256)
-    timeout: float = Field(20, gt=0, le=120)
-    retries: int = Field(2, ge=0, le=4)
+    dimension: int = Field(default=384, ge=8, le=4096)
+    batch_size: int = Field(default=32, ge=1, le=256)
+    timeout: float = Field(default=20.0, gt=0, le=120)
+    retries: int = Field(default=2, ge=0, le=4)
     ollama_url: str = "http://127.0.0.1:11434"
     contextual_retrieval: bool = False
     rerank_model: str | None = None
     rerank_backend: Literal["auto", "hf", "lexical"] = "auto"
-    rerank_timeout: float = Field(15.0, gt=0, le=120)
-    confidence_threshold: float = Field(0.0, ge=0.0, le=1.0)
+    rerank_timeout: float = Field(default=15.0, gt=0, le=120)
+    confidence_threshold: float = Field(default=0.0, ge=0.0, le=1.0)
     typo_tolerance: bool = True
-    typo_confidence_threshold: float = Field(0.78, ge=0.5, le=1.0)
+    typo_confidence_threshold: float = Field(default=0.78, ge=0.5, le=1.0)
 
     @model_validator(mode="after")
     def check_stride(self):
@@ -36,8 +36,9 @@ class Settings(BaseModel):
 
     @classmethod
     def environment(cls):
-        return cls(**{key: os.environ["QA_" + key.upper()] for key in cls.model_fields
-                      if "QA_" + key.upper() in os.environ})
+        return cls.model_validate(
+            {key: os.environ["QA_" + key.upper()] for key in cls.model_fields if "QA_" + key.upper() in os.environ}
+        )
 
 
 def _is_weak_secret(val: str | None, *, min_len: int = 12) -> bool:

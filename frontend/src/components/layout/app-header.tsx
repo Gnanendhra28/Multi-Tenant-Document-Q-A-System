@@ -22,7 +22,8 @@ export function AppHeader({
 }: AppHeaderProps) {
   const pathname = usePathname();
   const activeItem = NAV_ITEMS.find((item) => item.href === pathname);
-  const groupLabel = activeItem?.group === "ADMINISTRATION" ? "Administration" : "Workspace";
+  const groupLabel =
+    activeItem?.group === "ADMINISTRATION" ? "Administration" : "Workspace";
   const pageLabel = activeItem?.label || "Overview";
 
   return (
@@ -38,10 +39,20 @@ export function AppHeader({
         >
           <Menu className="h-4 w-4" />
         </Button>
-        <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-[12px]">
-          <span className="hidden text-[var(--text-muted)] sm:inline">{groupLabel}</span>
-          <ChevronRight className="hidden h-3.5 w-3.5 text-[var(--text-muted)] sm:inline" aria-hidden="true" />
-          <span className="truncate font-medium text-[var(--text-primary)]">{pageLabel}</span>
+        <nav
+          aria-label="Breadcrumb"
+          className="flex items-center gap-1.5 text-[12px]"
+        >
+          <span className="hidden text-[var(--text-muted)] sm:inline">
+            {groupLabel}
+          </span>
+          <ChevronRight
+            className="hidden h-3.5 w-3.5 text-[var(--text-muted)] sm:inline"
+            aria-hidden="true"
+          />
+          <span className="truncate font-medium text-[var(--text-primary)]">
+            {pageLabel}
+          </span>
         </nav>
       </div>
 
@@ -50,7 +61,9 @@ export function AppHeader({
         {statusIndicator}
         {user && (
           <div className="hidden items-center gap-2 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] sm:flex">
-            <span className="font-medium text-[var(--text-primary)]">{user.tenant_name}</span>
+            <span className="font-medium text-[var(--text-primary)]">
+              {user.tenant_name}
+            </span>
             <span className="text-[var(--text-muted)]">/</span>
             <span>{user.username}</span>
           </div>

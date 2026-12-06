@@ -33,11 +33,17 @@ interface QueryTurn {
   error?: string;
 }
 
-const STATUS_META: Record<EvidenceStatus, { label: string; status: SemanticStatus }> = {
+const STATUS_META: Record<
+  EvidenceStatus,
+  { label: string; status: SemanticStatus }
+> = {
   supported: { label: "Supported & Grounded", status: "success" },
   partially_supported: { label: "Partially Supported", status: "warning" },
   conflicting: { label: "Conflicting Evidence", status: "warning" },
-  insufficient_evidence: { label: "Insufficient Evidence (Abstained)", status: "danger" },
+  insufficient_evidence: {
+    label: "Insufficient Evidence (Abstained)",
+    status: "danger",
+  },
 };
 
 export default function AskPage() {
@@ -85,18 +91,30 @@ export default function AskPage() {
         },
         controller.signal,
       );
-      setTurns((prev) => prev.map((t) => (t.id === turnId ? { ...t, response } : t)));
+      setTurns((prev) =>
+        prev.map((t) => (t.id === turnId ? { ...t, response } : t)),
+      );
       if (response.citations.length > 0) {
         setActiveTurnId(turnId);
         setActiveCitation(response.citations[0]);
       }
     } catch (err) {
       if ((err as Error).name === "AbortError") {
-        setTurns((prev) => prev.map((t) => (t.id === turnId ? { ...t, error: "Request cancelled" } : t)));
+        setTurns((prev) =>
+          prev.map((t) =>
+            t.id === turnId ? { ...t, error: "Request cancelled" } : t,
+          ),
+        );
       } else {
         setTurns((prev) =>
           prev.map((t) =>
-            t.id === turnId ? { ...t, error: err instanceof ApiClientError ? err.detail : "Query failed" } : t,
+            t.id === turnId
+              ? {
+                  ...t,
+                  error:
+                    err instanceof ApiClientError ? err.detail : "Query failed",
+                }
+              : t,
           ),
         );
       }
@@ -121,15 +139,33 @@ export default function AskPage() {
     turns.find((t) => t.id === activeTurnId)?.response?.citations ?? [];
   const activeCitationIndex = activeCitation
     ? activeTurnCitations.findIndex(
-        (c) => c.chunk_id === activeCitation.chunk_id && c.document_id === activeCitation.document_id,
+        (c) =>
+          c.chunk_id === activeCitation.chunk_id &&
+          c.document_id === activeCitation.document_id,
       )
     : -1;
 
   const refinementToggles = [
-    { label: "Query Transform", active: useTransform, onToggle: () => setUseTransform((v) => !v) },
-    { label: "Cross-Encoder Rerank", active: useRerank, onToggle: () => setUseRerank((v) => !v) },
-    { label: "Contextual", active: useContextual, onToggle: () => setUseContextual((v) => !v) },
-    { label: "Follow-up Memory", active: useFollowup, onToggle: () => setUseFollowup((v) => !v) },
+    {
+      label: "Query Transform",
+      active: useTransform,
+      onToggle: () => setUseTransform((v) => !v),
+    },
+    {
+      label: "Cross-Encoder Rerank",
+      active: useRerank,
+      onToggle: () => setUseRerank((v) => !v),
+    },
+    {
+      label: "Contextual",
+      active: useContextual,
+      onToggle: () => setUseContextual((v) => !v),
+    },
+    {
+      label: "Follow-up Memory",
+      active: useFollowup,
+      onToggle: () => setUseFollowup((v) => !v),
+    },
   ];
 
   return (
@@ -162,7 +198,11 @@ export default function AskPage() {
               />
 
               <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-                <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Retrieval refinement options">
+                <div
+                  className="flex flex-wrap items-center gap-1.5"
+                  role="group"
+                  aria-label="Retrieval refinement options"
+                >
                   <span className="mr-1 inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-muted)]">
                     <SlidersHorizontal className="h-3 w-3" aria-hidden="true" />
                     Retrieval:
@@ -190,7 +230,12 @@ export default function AskPage() {
                     ⌘/Ctrl + Enter to submit
                   </span>
                   {loading ? (
-                    <Button type="button" variant="destructive" size="sm" onClick={() => abortRef.current?.abort()}>
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      size="sm"
+                      onClick={() => abortRef.current?.abort()}
+                    >
                       <StopCircle className="h-3.5 w-3.5" aria-hidden="true" />
                       Cancel
                     </Button>
@@ -206,8 +251,18 @@ export default function AskPage() {
           </section>
 
           {/* Answer Results + Optional Right-Side Source Panel */}
-          <div className={cn("grid items-start gap-6", activeCitation ? "lg:grid-cols-12" : "")}>
-            <div className={cn("min-w-0 space-y-4", activeCitation ? "lg:col-span-7" : "")}>
+          <div
+            className={cn(
+              "grid items-start gap-6",
+              activeCitation ? "lg:grid-cols-12" : "",
+            )}
+          >
+            <div
+              className={cn(
+                "min-w-0 space-y-4",
+                activeCitation ? "lg:col-span-7" : "",
+              )}
+            >
               {turns.length === 0 ? (
                 <EmptyState
                   icon={<Search className="h-4 w-4" />}
@@ -226,7 +281,9 @@ export default function AskPage() {
                         <div className="text-[11px] font-medium uppercase tracking-[0.06em] text-[var(--text-muted)]">
                           Query
                         </div>
-                        <h2 className="mt-0.5 text-[14px] font-medium text-[var(--text-primary)]">{turn.question}</h2>
+                        <h2 className="mt-0.5 text-[14px] font-medium text-[var(--text-primary)]">
+                          {turn.question}
+                        </h2>
                       </div>
 
                       <div className="space-y-4 p-5">
@@ -238,22 +295,35 @@ export default function AskPage() {
                           <>
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <StatusBadge
-                                status={STATUS_META[turn.response.evidence_status].status}
-                                label={STATUS_META[turn.response.evidence_status].label}
+                                status={
+                                  STATUS_META[turn.response.evidence_status]
+                                    .status
+                                }
+                                label={
+                                  STATUS_META[turn.response.evidence_status]
+                                    .label
+                                }
                               />
                               <div className="flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
-                                <span className="font-mono">{turn.response.model}</span>
+                                <span className="font-mono">
+                                  {turn.response.model}
+                                </span>
                                 <span>·</span>
                                 <span className="tabular-nums">
-                                  {turn.response.retrieved_chunk_count} retrieved chunk
-                                  {turn.response.retrieved_chunk_count === 1 ? "" : "s"}
+                                  {turn.response.retrieved_chunk_count}{" "}
+                                  retrieved chunk
+                                  {turn.response.retrieved_chunk_count === 1
+                                    ? ""
+                                    : "s"}
                                 </span>
                                 <Button
                                   type="button"
                                   variant="ghost"
                                   size="sm"
                                   className="h-7 px-2"
-                                  onClick={() => copyAnswer(turn.id, turn.response!.answer)}
+                                  onClick={() =>
+                                    copyAnswer(turn.id, turn.response!.answer)
+                                  }
                                   aria-label="Copy answer"
                                 >
                                   {copiedId === turn.id ? (
@@ -265,38 +335,60 @@ export default function AskPage() {
                               </div>
                             </div>
 
-                            {turn.response.evidence_status === "partially_supported" && turn.response.citations.length > 0 ? (
+                            {turn.response.evidence_status ===
+                              "partially_supported" &&
+                            turn.response.citations.length > 0 ? (
                               <div className="space-y-3">
-                                <Alert variant="warning" className="flex items-start gap-2.5">
-                                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[var(--warning)]" aria-hidden="true" />
+                                <Alert
+                                  variant="warning"
+                                  className="flex items-start gap-2.5"
+                                >
+                                  <ShieldAlert
+                                    className="mt-0.5 h-4 w-4 shrink-0 text-[var(--warning)]"
+                                    aria-hidden="true"
+                                  />
                                   <span>
-                                    Partial support — only the verified supported portion is shown with citations below.
+                                    Partial support — only the verified
+                                    supported portion is shown with citations
+                                    below.
                                   </span>
                                 </Alert>
                                 <div className="rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-app)] p-4">
-                                  <FormattedAnswer answer={turn.response.answer} />
+                                  <FormattedAnswer
+                                    answer={turn.response.answer}
+                                  />
                                 </div>
                               </div>
                             ) : turn.response.insufficient_evidence ? (
-                              <Alert variant="warning" className="flex items-start gap-2.5">
-                                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[var(--warning)]" aria-hidden="true" />
+                              <Alert
+                                variant="warning"
+                                className="flex items-start gap-2.5"
+                              >
+                                <ShieldAlert
+                                  className="mt-0.5 h-4 w-4 shrink-0 text-[var(--warning)]"
+                                  aria-hidden="true"
+                                />
                                 <span>{turn.response.answer}</span>
                               </Alert>
                             ) : (
                               <div className="rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-app)] p-4">
-                                <FormattedAnswer answer={turn.response.answer} />
+                                <FormattedAnswer
+                                  answer={turn.response.answer}
+                                />
                               </div>
                             )}
 
                             {turn.response.citations.length > 0 && (
                               <div className="space-y-2 pt-1">
                                 <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]">
-                                  Verified Citations ({turn.response.citations.length})
+                                  Verified Citations (
+                                  {turn.response.citations.length})
                                 </div>
                                 <div className="grid gap-2.5 sm:grid-cols-2">
                                   {turn.response.citations.map((cite, idx) => {
                                     const selected =
-                                      activeCitation?.chunk_id === cite.chunk_id &&
+                                      activeCitation?.chunk_id ===
+                                        cite.chunk_id &&
                                       activeTurnId === turn.id;
                                     return (
                                       <button
@@ -318,10 +410,18 @@ export default function AskPage() {
                                             <span className="shrink-0 rounded bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#c7d0fe]">
                                               [{idx + 1}]
                                             </span>
-                                            <FileCheck2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
-                                            <span className="truncate">{cite.document_title}</span>
+                                            <FileCheck2
+                                              className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                                              aria-hidden="true"
+                                            />
+                                            <span className="truncate">
+                                              {cite.document_title}
+                                            </span>
                                           </span>
-                                          <Badge variant="outline" className="shrink-0 tabular-nums">
+                                          <Badge
+                                            variant="outline"
+                                            className="shrink-0 tabular-nums"
+                                          >
                                             p.{cite.page_number ?? 1}
                                           </Badge>
                                         </div>
@@ -347,16 +447,25 @@ export default function AskPage() {
               <div className="min-w-0 lg:col-span-5 lg:sticky lg:top-16 lg:self-start">
                 <SourcePreviewPanel
                   citation={activeCitation}
-                  citationIndex={activeCitationIndex >= 0 ? activeCitationIndex : undefined}
+                  citationIndex={
+                    activeCitationIndex >= 0 ? activeCitationIndex : undefined
+                  }
                   totalCitations={activeTurnCitations.length}
                   onPrevCitation={() => {
                     if (activeCitationIndex > 0) {
-                      setActiveCitation(activeTurnCitations[activeCitationIndex - 1]);
+                      setActiveCitation(
+                        activeTurnCitations[activeCitationIndex - 1],
+                      );
                     }
                   }}
                   onNextCitation={() => {
-                    if (activeCitationIndex >= 0 && activeCitationIndex < activeTurnCitations.length - 1) {
-                      setActiveCitation(activeTurnCitations[activeCitationIndex + 1]);
+                    if (
+                      activeCitationIndex >= 0 &&
+                      activeCitationIndex < activeTurnCitations.length - 1
+                    ) {
+                      setActiveCitation(
+                        activeTurnCitations[activeCitationIndex + 1],
+                      );
                     }
                   }}
                   onClose={() => {

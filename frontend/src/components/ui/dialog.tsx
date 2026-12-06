@@ -36,8 +36,16 @@ export function DialogContent({
   );
 }
 
-export function DialogHeader({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn("mb-4 flex flex-col space-y-1.5 pr-6", className)} {...props} />;
+export function DialogHeader({
+  className,
+  ...props
+}: React.HTMLAttributes<HTMLDivElement>) {
+  return (
+    <div
+      className={cn("mb-4 flex flex-col space-y-1.5 pr-6", className)}
+      {...props}
+    />
+  );
 }
 
 export function DialogTitle({
@@ -46,7 +54,10 @@ export function DialogTitle({
 }: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Title>) {
   return (
     <DialogPrimitive.Title
-      className={cn("text-[16px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]", className)}
+      className={cn(
+        "text-[16px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]",
+        className,
+      )}
       {...props}
     />
   );
@@ -58,7 +69,10 @@ export function DialogDescription({
 }: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Description>) {
   return (
     <DialogPrimitive.Description
-      className={cn("text-[13px] leading-relaxed text-[var(--text-secondary)]", className)}
+      className={cn(
+        "text-[13px] leading-relaxed text-[var(--text-secondary)]",
+        className,
+      )}
       {...props}
     />
   );

@@ -86,7 +86,7 @@ def test_api_isolation(platform):
 
 def test_v1_migration_and_legacy_index(tmp_path):
     path = tmp_path / "legacy.db"
-    with connect(path) as db:
+    with sqlite3.connect(path) as db:
         db.executescript(Path("app/migrations/001_initial.sql").read_text())
         db.execute("PRAGMA user_version=1")
     create_tenant(path, "original")

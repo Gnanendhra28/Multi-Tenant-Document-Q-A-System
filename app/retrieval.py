@@ -3,7 +3,7 @@ import heapq
 import json
 import math
 import struct
-from typing import Protocol
+from typing import Any, Protocol
 
 from app.db import connect
 from app.embeddings import embed_batches, has_searchable_tokens, tokens
@@ -29,8 +29,17 @@ def scope(options, allowed_doc_ids=None):
 
 
 class VectorStore(Protocol):
-    def write(self, db, tenant, doc, passages, vectors): ...
-    def dense(self, db, tenant, model, query_vector, limit, options=None): ...
+    def write(self, db: Any, tenant: str, doc: Any, passages: Any, vectors: Any) -> Any: ...
+    def dense(
+        self,
+        db: Any,
+        tenant: str,
+        model: str,
+        query_vector: Any,
+        limit: int,
+        options: Any = None,
+        allowed_doc_ids: list[str] | None = None,
+    ) -> list[tuple[str, float]]: ...
 
 
 class SQLiteIndex:
@@ -47,7 +56,16 @@ class SQLiteIndex:
                 ((tenant, term, p.id, freq) for term, freq in counts.items()),
             )
 
-    def dense(self, db, tenant, model, query_vector, limit, options=None, allowed_doc_ids=None):
+    def dense(
+        self,
+        db: Any,
+        tenant: str,
+        model: str,
+        query_vector: Any,
+        limit: int,
+        options: Any = None,
+        allowed_doc_ids: list[str] | None = None,
+    ) -> list[tuple[str, float]]:
         where, params = scope(options, allowed_doc_ids)
         rows = db.execute(
             f"""
@@ -86,7 +104,7 @@ def bm25(db, tenant, query, limit, options=None, allowed_doc_ids=None):
     """,
         (tenant, *terms, *params),
     )
-    scores = Counter()
+    scores: Counter[str] = Counter()
     for pid, freq, length, df in rows:
         idf = math.log1p((total - df + 0.5) / (df + 0.5))
         scores[pid] += idf * freq * 2.2 / (freq + 1.2 * (0.25 + 0.75 * length / average))
@@ -94,7 +112,7 @@ def bm25(db, tenant, query, limit, options=None, allowed_doc_ids=None):
 
 
 def rank(lists, method, k, rrf_k, weights=None):
-    results = {}
+    results: dict[str, dict[str, Any]] = {}
     for name, candidates in lists.items():
         base = "dense" if name.startswith("dense") else ("bm25" if name.startswith("bm25") else name)
         list_weight = 1.0

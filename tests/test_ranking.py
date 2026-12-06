@@ -25,6 +25,8 @@ def test_offline_encoder():
 @pytest.mark.parametrize("output", [[], [[0]*8], [[1]], [[float("nan")]*8]])
 def test_malformed_vectors(output):
     class Mock:
+        identity = "mock"
+
         def embed(self, texts):
             return output
     with pytest.raises(PipelineError):

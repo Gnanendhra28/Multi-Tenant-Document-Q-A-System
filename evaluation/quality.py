@@ -54,7 +54,7 @@ def evaluate(mode):
             docs[doc] = title
             ingest.persist(tenant,doc,title,"text/plain",sum(map(len,pages)),doc,Source(pages),new=True)
         method = mode if mode in ("bm25","dense") else "hybrid"
-        options = Refinement(**{mode:True}) if mode in ("transform","rerank","neighbors") else None
+        options = Refinement.model_validate({mode: True}) if mode in ("transform","rerank","neighbors") else None
         observed = ObservedSearch(Retrieval(path,encoder,settings,index),method,options)
         rag = RAGOrchestrator(observed,MockLLMProvider())
         for q, gold, status, fragments in corpus["queries"]:
@@ -72,7 +72,9 @@ def evaluate(mode):
                 row["citation_precision"] = sum(p in gold for p in cited) / len(cited)
                 row["source_accuracy"] = mean(docs[c.document_id] in {p.split(":")[0] for p in gold} for c in answer.citations)
                 row["citation_correctness"] = mean(
-                    c.excerpt in corpus["documents"][docs[c.document_id]][c.page_number - 1]
+                    c.page_number is not None
+                    and 1 <= c.page_number <= len(corpus["documents"][docs[c.document_id]])
+                    and c.excerpt in corpus["documents"][docs[c.document_id]][c.page_number - 1]
                     and c.document_title == docs[c.document_id]
                     for c in answer.citations
                 )

@@ -123,14 +123,15 @@ def migration_reconciliation_report(path) -> dict:
         return _reconcile_legacy_admins_report(db)
 
 
-def migrate(path):
+def migrate(path: str | Path):
     if isinstance(path, str) and path.startswith("postgresql+psycopg://"):
         with connect(path) as db:
             version = db.execute("SELECT version_num FROM alembic_version").fetchone()
             if not version or version[0] != LATEST_PG_REVISION:
                 raise RuntimeError("Run alembic upgrade head before starting")
         return
-    path.parent.mkdir(parents=True, exist_ok=True)
+    if str(path) != ":memory:":
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
     schemas = sorted(Path(__file__).with_name("migrations").glob("*.sql"))
     db = sqlite3.connect(path, timeout=10)
     db.row_factory = sqlite3.Row

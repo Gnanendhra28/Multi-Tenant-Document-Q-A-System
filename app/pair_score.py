@@ -12,8 +12,8 @@ def _resolve_model_arg(raw: str) -> str:
 
 
 def main():
-    import torch
-    from transformers import AutoModelForSequenceClassification, AutoTokenizer
+    import torch  # type: ignore[import-not-found]  # Optional HuggingFace CPU reranking dependency (subprocess only)
+    from transformers import AutoModelForSequenceClassification, AutoTokenizer  # type: ignore[import-not-found]  # Optional HuggingFace CPU reranking dependency
 
     model_ref = _resolve_model_arg(sys.argv[1])
     tokenizer = AutoTokenizer.from_pretrained(model_ref, local_files_only=True)
@@ -21,7 +21,7 @@ def main():
         model_ref, local_files_only=True, use_safetensors=True
     ).eval()
     pairs = json.load(sys.stdin)
-    scores = []
+    scores: list[float] = []
     torch.set_num_threads(2)
     with torch.inference_mode():
         for i in range(0, len(pairs), 8):

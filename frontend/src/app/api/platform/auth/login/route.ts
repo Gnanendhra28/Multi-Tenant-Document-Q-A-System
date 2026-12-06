@@ -21,14 +21,18 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const loginRes = await fetch(`${BACKEND_URL}/v1/platform/login`, {
       method: "POST",
-      headers: forwardedClientHeaders(req, { "Content-Type": "application/json" }),
+      headers: forwardedClientHeaders(req, {
+        "Content-Type": "application/json",
+      }),
       body: JSON.stringify({
         username: body.username,
         password: body.password,
       }),
     });
     if (!loginRes.ok) {
-      const err = await loginRes.json().catch(() => ({ detail: "Invalid credentials" }));
+      const err = await loginRes
+        .json()
+        .catch(() => ({ detail: "Invalid credentials" }));
       return noStore(NextResponse.json(err, { status: loginRes.status }));
     }
     const loginData = await loginRes.json();
@@ -36,18 +40,31 @@ export async function POST(req: NextRequest) {
     const maxAge = Number(loginData.expires_in || 3600);
 
     const meRes = await fetch(`${BACKEND_URL}/v1/platform/me`, {
-      headers: forwardedClientHeaders(req, { Authorization: `Bearer ${bearerToken}` }),
+      headers: forwardedClientHeaders(req, {
+        Authorization: `Bearer ${bearerToken}`,
+      }),
       cache: "no-store",
     });
     if (!meRes.ok) {
-      const err = await meRes.json().catch(() => ({ detail: "Invalid platform credential" }));
+      const err = await meRes
+        .json()
+        .catch(() => ({ detail: "Invalid platform credential" }));
       return noStore(NextResponse.json(err, { status: meRes.status }));
     }
     const owner = await meRes.json();
     const store = await cookies();
-    store.set(QA_PLATFORM_COOKIE_NAME, bearerToken, authCookieOptions(req, maxAge));
+    store.set(
+      QA_PLATFORM_COOKIE_NAME,
+      bearerToken,
+      authCookieOptions(req, maxAge),
+    );
     return noStore(NextResponse.json({ owner }, { status: 200 }));
   } catch {
-    return noStore(NextResponse.json({ detail: "Platform authentication service unavailable" }, { status: 503 }));
+    return noStore(
+      NextResponse.json(
+        { detail: "Platform authentication service unavailable" },
+        { status: 503 },
+      ),
+    );
   }
 }

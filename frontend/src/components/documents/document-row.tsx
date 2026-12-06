@@ -1,7 +1,14 @@
 "use client";
 
 import React from "react";
-import { Eye, FileCode2, FileSpreadsheet, FileText, Presentation, Trash2 } from "lucide-react";
+import {
+  Eye,
+  FileCode2,
+  FileSpreadsheet,
+  FileText,
+  Presentation,
+  Trash2,
+} from "lucide-react";
 import type { DocumentItem, IngestionJob } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -26,17 +33,21 @@ export function DocumentRow({
 }) {
   const lower = (doc.title || "").toLowerCase();
   const mime = (job?.mime || "").toLowerCase();
-  const fileType = lower.endsWith(".pdf") || mime === "application/pdf"
-    ? "PDF"
-    : lower.endsWith(".docx") || mime.includes("wordprocessingml")
-      ? "DOCX"
-      : lower.endsWith(".pptx") || mime.includes("presentationml")
-        ? "PPTX"
-        : lower.endsWith(".csv") || mime === "text/csv" || mime === "application/csv" || mime === "application/vnd.ms-excel"
-          ? "CSV"
-          : lower.endsWith(".txt") || mime === "text/plain"
-            ? "TXT"
-            : "DOC";
+  const fileType =
+    lower.endsWith(".pdf") || mime === "application/pdf"
+      ? "PDF"
+      : lower.endsWith(".docx") || mime.includes("wordprocessingml")
+        ? "DOCX"
+        : lower.endsWith(".pptx") || mime.includes("presentationml")
+          ? "PPTX"
+          : lower.endsWith(".csv") ||
+              mime === "text/csv" ||
+              mime === "application/csv" ||
+              mime === "application/vnd.ms-excel"
+            ? "CSV"
+            : lower.endsWith(".txt") || mime === "text/plain"
+              ? "TXT"
+              : "DOC";
   const Icon =
     fileType === "PDF" || fileType === "DOCX"
       ? FileText
@@ -60,7 +71,8 @@ export function DocumentRow({
     <TableRow
       className={cn(
         "cursor-pointer",
-        selected && "bg-[var(--accent-soft)]/50 hover:bg-[var(--accent-soft)]/60",
+        selected &&
+          "bg-[var(--accent-soft)]/50 hover:bg-[var(--accent-soft)]/60",
       )}
       onClick={() => onSelect(doc.id)}
     >

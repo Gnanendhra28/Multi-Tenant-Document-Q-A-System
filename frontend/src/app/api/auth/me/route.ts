@@ -25,12 +25,16 @@ export async function GET() {
         store.delete(QA_COOKIE_NAME);
         return noStore(NextResponse.json({ user: null }, { status: 200 }));
       }
-      const err = await res.json().catch(() => ({ detail: "Session check failed" }));
+      const err = await res
+        .json()
+        .catch(() => ({ detail: "Session check failed" }));
       return noStore(NextResponse.json(err, { status: res.status }));
     }
     const user = await res.json();
     return noStore(NextResponse.json({ user }));
   } catch {
-    return noStore(NextResponse.json({ detail: "Backend unavailable" }, { status: 503 }));
+    return noStore(
+      NextResponse.json({ detail: "Backend unavailable" }, { status: 503 }),
+    );
   }
 }

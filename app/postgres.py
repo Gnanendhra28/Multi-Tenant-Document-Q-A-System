@@ -8,6 +8,8 @@ from app.events import timer
 
 
 class Record(tuple):
+    columns: tuple[str, ...] = ()
+
     def keys(self):
         return self.columns
 
@@ -66,17 +68,20 @@ def transaction(
 ):
     pooled = engine(url).raw_connection()
     try:
-        with pooled.driver_connection.transaction():
+        driver_conn = pooled.driver_connection
+        if driver_conn is None:
+            raise RuntimeError("PostgreSQL pool connection has no active driver connection")
+        with driver_conn.transaction():
             if isolation_level == "REPEATABLE READ":
-                pooled.driver_connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+                driver_conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             # Always set or explicitly clear transaction-local tenant & platform contexts to prevent pool leakage.
-            pooled.driver_connection.execute(
+            driver_conn.execute(
                 "SELECT set_config('app.tenant_id', %s, true), set_config('app.platform_actor_id', %s, true)",
                 (
                     str(tenant_id) if tenant_id is not None else "",
                     str(platform_actor_id) if platform_actor_id is not None else "",
                 ),
             )
-            yield Session(pooled.driver_connection)
+            yield Session(driver_conn)
     finally:
         pooled.close()

@@ -28,7 +28,7 @@ from app.settings import Settings
 from evaluation.typo_eval import run_benchmark
 
 
-def _pg_bin(name: str) -> str | None:
+def _find_pg_bin(name: str) -> str | None:
     found = shutil.which(name)
     if found:
         return found
@@ -36,7 +36,14 @@ def _pg_bin(name: str) -> str | None:
     return str(hb) if hb.exists() else None
 
 
-HAS_PG_BINARIES = all(_pg_bin(n) for n in ("initdb", "pg_ctl", "createdb", "psql"))
+def _pg_bin(name: str) -> str:
+    resolved = _find_pg_bin(name)
+    if resolved is None:
+        raise FileNotFoundError(f"Missing PostgreSQL binary: {name}")
+    return resolved
+
+
+HAS_PG_BINARIES = all(_find_pg_bin(n) is not None for n in ("initdb", "pg_ctl", "createdb", "psql"))
 ROOT = Path(__file__).resolve().parents[1]
 
 

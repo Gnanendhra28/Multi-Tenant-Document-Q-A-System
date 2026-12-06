@@ -11,6 +11,8 @@ import threading
 import time
 from uuid import uuid4
 
+from redis import RedisError
+
 from app.db import connect, get_corpus_version
 from app.events import correlation
 from app.telemetry import metrics
@@ -254,7 +256,6 @@ class AskCache:
                 del self._store[key]
         if self.use_redis:
             try:
-                from redis import RedisError
                 from app.infrastructure import client as redis_client
 
                 store = redis_client()
@@ -286,7 +287,6 @@ class AskCache:
                 self._store.popitem(last=False)
         if self.use_redis:
             try:
-                from redis import RedisError
                 from app.infrastructure import client as redis_client
 
                 store = redis_client()
@@ -303,7 +303,6 @@ class AskCache:
                 del self._store[k]
         if self.use_redis:
             try:
-                from redis import RedisError
                 from app.infrastructure import client as redis_client
 
                 store = redis_client()

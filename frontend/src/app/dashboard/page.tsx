@@ -13,7 +13,15 @@ import {
   MessageSquareText,
   Upload,
 } from "lucide-react";
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import { apiClient } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
 import { formatNumber, formatUsd } from "@/lib/utils";
@@ -62,7 +70,9 @@ export default function DashboardPage() {
   const docs = docsQuery.data ?? [];
   const jobs = jobsQuery.data ?? [];
   const completedJobs = jobs.filter((j) => j.status === "completed").length;
-  const activeJobs = jobs.filter((j) => j.status === "pending" || j.status === "processing").length;
+  const activeJobs = jobs.filter(
+    (j) => j.status === "pending" || j.status === "processing",
+  ).length;
   const failedJobs = jobs.filter((j) => j.status === "failed").length;
 
   const totalDocs = usageQuery.data?.documents ?? docs.length;
@@ -87,7 +97,10 @@ export default function DashboardPage() {
             description={
               <>
                 Live tenant intelligence and ingestion telemetry for{" "}
-                <span className="font-medium text-[var(--text-primary)]">{user?.tenant_name}</span>.
+                <span className="font-medium text-[var(--text-primary)]">
+                  {user?.tenant_name}
+                </span>
+                .
               </>
             }
             actions={
@@ -102,7 +115,10 @@ export default function DashboardPage() {
                 )}
                 <Button variant="outline" size="sm" asChild>
                   <Link href="/ask">
-                    <MessageSquareText className="h-3.5 w-3.5" aria-hidden="true" />
+                    <MessageSquareText
+                      className="h-3.5 w-3.5"
+                      aria-hidden="true"
+                    />
                     Ask
                   </Link>
                 </Button>
@@ -126,7 +142,9 @@ export default function DashboardPage() {
               label="Total Documents"
               value={formatNumber(totalDocs)}
               subtitle={
-                usageQuery.data ? `${formatNumber(usageQuery.data.passages)} passages` : "Tenant-scoped repository"
+                usageQuery.data
+                  ? `${formatNumber(usageQuery.data.passages)} passages`
+                  : "Tenant-scoped repository"
               }
               icon={<FileText className="h-4 w-4" aria-hidden="true" />}
               loading={docsQuery.isLoading}
@@ -135,19 +153,33 @@ export default function DashboardPage() {
               label="Indexed Documents"
               value={formatNumber(indexedDocs)}
               subtitle={`${completedJobs} completed job${completedJobs === 1 ? "" : "s"}`}
-              icon={<CheckCircle2 className="h-4 w-4 text-[var(--success)]" aria-hidden="true" />}
+              icon={
+                <CheckCircle2
+                  className="h-4 w-4 text-[var(--success)]"
+                  aria-hidden="true"
+                />
+              }
               loading={docsQuery.isLoading || (isAdmin && usageQuery.isLoading)}
             />
             <MetricCard
               label="Active Ingestion Jobs"
               value={formatNumber(activeJobs)}
               subtitle={`${failedJobs} failed · ${jobs.length} total`}
-              icon={<Activity className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />}
+              icon={
+                <Activity
+                  className="h-4 w-4 text-[var(--accent)]"
+                  aria-hidden="true"
+                />
+              }
               loading={jobsQuery.isLoading}
             />
             <MetricCard
               label="Query Count & Tokens"
-              value={isAdmin ? formatNumber(llmUsageQuery.data?.total_requests) : "Admin"}
+              value={
+                isAdmin
+                  ? formatNumber(llmUsageQuery.data?.total_requests)
+                  : "Admin"
+              }
               subtitle={
                 isAdmin
                   ? `${formatNumber(llmUsageQuery.data?.total_tokens)} total tokens`
@@ -158,8 +190,14 @@ export default function DashboardPage() {
             />
             <MetricCard
               label="Estimated Cost"
-              value={isAdmin ? formatUsd(llmUsageQuery.data?.estimated_cost_usd) : "—"}
-              subtitle={sysOk ? "API probe healthy" : "Service status unavailable"}
+              value={
+                isAdmin
+                  ? formatUsd(llmUsageQuery.data?.estimated_cost_usd)
+                  : "—"
+              }
+              subtitle={
+                sysOk ? "API probe healthy" : "Service status unavailable"
+              }
               icon={<Coins className="h-4 w-4" aria-hidden="true" />}
               loading={isAdmin && llmUsageQuery.isLoading}
             />
@@ -179,7 +217,10 @@ export default function DashboardPage() {
                       className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--accent)] hover:underline"
                     >
                       View all
-                      <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      <ArrowUpRight
+                        className="h-3.5 w-3.5"
+                        aria-hidden="true"
+                      />
                     </Link>
                   }
                 />
@@ -200,11 +241,20 @@ export default function DashboardPage() {
                         ? doc.title.split(".").pop()?.toUpperCase() || "DOC"
                         : "DOC";
                       return (
-                        <div key={doc.id} className="flex min-h-[58px] items-center justify-between gap-3 py-2.5">
+                        <div
+                          key={doc.id}
+                          className="flex min-h-[58px] items-center justify-between gap-3 py-2.5"
+                        >
                           <div className="flex min-w-0 items-center gap-2.5">
-                            <FileText className="h-4 w-4 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                            <FileText
+                              className="h-4 w-4 shrink-0 text-[var(--accent)]"
+                              aria-hidden="true"
+                            />
                             <div className="min-w-0">
-                              <div className="truncate text-[13px] font-medium text-[var(--text-primary)]" title={doc.title}>
+                              <div
+                                className="truncate text-[13px] font-medium text-[var(--text-primary)]"
+                                title={doc.title}
+                              >
                                 {doc.title}
                               </div>
                               <div className="font-mono text-[11px] text-[var(--text-muted)]">
@@ -238,7 +288,10 @@ export default function DashboardPage() {
                       className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--accent)] hover:underline"
                     >
                       Queue
-                      <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      <ArrowUpRight
+                        className="h-3.5 w-3.5"
+                        aria-hidden="true"
+                      />
                     </Link>
                   }
                 />
@@ -255,9 +308,15 @@ export default function DashboardPage() {
                 ) : (
                   <div className="divide-y divide-[var(--border-subtle)]">
                     {jobs.slice(0, 10).map((job) => (
-                      <div key={job.id} className="flex min-h-[58px] items-center justify-between gap-3 py-2.5">
+                      <div
+                        key={job.id}
+                        className="flex min-h-[58px] items-center justify-between gap-3 py-2.5"
+                      >
                         <div className="min-w-0">
-                          <div className="truncate text-[13px] font-medium text-[var(--text-primary)]" title={job.filename || job.id}>
+                          <div
+                            className="truncate text-[13px] font-medium text-[var(--text-primary)]"
+                            title={job.filename || job.id}
+                          >
                             {job.filename || job.id}
                           </div>
                           <div className="truncate text-[11px] text-[var(--text-muted)]">
@@ -294,9 +353,20 @@ export default function DashboardPage() {
             >
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={llmUsageQuery.data?.by_model ?? []}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#27272a" vertical={false} />
-                  <XAxis dataKey="model" tick={{ fill: "#a1a1aa", fontSize: 11 }} axisLine={{ stroke: "#27272a" }} />
-                  <YAxis tick={{ fill: "#a1a1aa", fontSize: 11 }} axisLine={{ stroke: "#27272a" }} />
+                  <CartesianGrid
+                    strokeDasharray="3 3"
+                    stroke="#27272a"
+                    vertical={false}
+                  />
+                  <XAxis
+                    dataKey="model"
+                    tick={{ fill: "#a1a1aa", fontSize: 11 }}
+                    axisLine={{ stroke: "#27272a" }}
+                  />
+                  <YAxis
+                    tick={{ fill: "#a1a1aa", fontSize: 11 }}
+                    axisLine={{ stroke: "#27272a" }}
+                  />
                   <Tooltip
                     contentStyle={{
                       backgroundColor: "#19191f",
@@ -306,7 +376,12 @@ export default function DashboardPage() {
                       fontSize: "12px",
                     }}
                   />
-                  <Bar dataKey="total_tokens" name="Total Tokens" fill="#8b9cfb" radius={[4, 4, 0, 0]} />
+                  <Bar
+                    dataKey="total_tokens"
+                    name="Total Tokens"
+                    fill="#8b9cfb"
+                    radius={[4, 4, 0, 0]}
+                  />
                 </BarChart>
               </ResponsiveContainer>
             </ChartContainer>

@@ -3,17 +3,18 @@ import hashlib
 import math
 import re
 import time
-from typing import Protocol
+from typing import Protocol, Sequence
 import unicodedata
 
 import httpx
 
 from app.extraction import PipelineError
+from app.settings import Settings
 
 _COMPOUND_ID_RE = re.compile(r"[^\W_]+(?:[-_][^\W_]+)+")
 
 
-def tokens(text):
+def tokens(text: str) -> list[str]:
     normalized = unicodedata.normalize("NFC", text).casefold()
     base = re.findall(r"[^\W_]+", normalized)
     if not base:
@@ -43,11 +44,11 @@ class LocalEncoder:
               "parental maternity paternity newborn")
     concepts = {term: group.split()[0] for group in groups for term in group.split()}
 
-    def __init__(self, settings):
+    def __init__(self, settings: Settings):
         self.dim = settings.dimension
         self.identity = f"local-concepts-v1:{self.dim}"
 
-    def embed(self, texts):
+    def embed(self, texts: list[str]) -> list[list[float]]:
         vectors = []
         for text in texts:
             vector = [0.0] * self.dim
@@ -63,11 +64,11 @@ class LocalEncoder:
 
 
 class OllamaEncoder:
-    def __init__(self, settings):
+    def __init__(self, settings: Settings):
         self.settings = settings
         self.identity = f"ollama:{settings.model}:{settings.dimension}"
 
-    def embed(self, texts):
+    def embed(self, texts: list[str]) -> list[list[float]]:
         s = self.settings
         for attempt in range(s.retries + 1):
             try:
@@ -84,13 +85,13 @@ class OllamaEncoder:
                     continue
             except (httpx.HTTPStatusError, KeyError, TypeError, ValueError):
                 pass
-            raise PipelineError(503, "Embedding service unavailable")
+        raise PipelineError(503, "Embedding service unavailable")
 
 
-def embed_batches(provider, settings, texts):
+def embed_batches(provider: EmbeddingProvider, settings: Settings, texts: Sequence[str]) -> list[list[float]]:
     output = []
     for start in range(0, len(texts), settings.batch_size):
-        batch = texts[start:start + settings.batch_size]
+        batch = list(texts[start:start + settings.batch_size])
         try:
             vectors = provider.embed(batch)
             if len(vectors) != len(batch):

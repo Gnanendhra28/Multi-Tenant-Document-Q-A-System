@@ -27,8 +27,14 @@ export function ChartContainer({
     >
       <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[var(--border-subtle)] px-5 py-3.5">
         <div>
-          <h3 className="text-[14px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">{title}</h3>
-          {description && <p className="mt-0.5 text-[12px] text-[var(--text-secondary)]">{description}</p>}
+          <h3 className="text-[14px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
+            {title}
+          </h3>
+          {description && (
+            <p className="mt-0.5 text-[12px] text-[var(--text-secondary)]">
+              {description}
+            </p>
+          )}
         </div>
         {headerRight}
       </div>

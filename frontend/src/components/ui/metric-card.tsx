@@ -11,7 +11,14 @@ interface MetricCardProps {
   className?: string;
 }
 
-export function MetricCard({ label, value, subtitle, icon, loading = false, className }: MetricCardProps) {
+export function MetricCard({
+  label,
+  value,
+  subtitle,
+  icon,
+  loading = false,
+  className,
+}: MetricCardProps) {
   return (
     <div
       className={cn(
@@ -20,7 +27,9 @@ export function MetricCard({ label, value, subtitle, icon, loading = false, clas
       )}
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[12px] font-medium text-[var(--text-secondary)]">{label}</span>
+        <span className="text-[12px] font-medium text-[var(--text-secondary)]">
+          {label}
+        </span>
         {icon && <span className="text-[var(--text-muted)]">{icon}</span>}
       </div>
       <div className="mt-2">
@@ -32,7 +41,11 @@ export function MetricCard({ label, value, subtitle, icon, loading = false, clas
           </div>
         )}
       </div>
-      {subtitle && <div className="mt-1.5 text-[11px] text-[var(--text-muted)]">{subtitle}</div>}
+      {subtitle && (
+        <div className="mt-1.5 text-[11px] text-[var(--text-muted)]">
+          {subtitle}
+        </div>
+      )}
     </div>
   );
 }

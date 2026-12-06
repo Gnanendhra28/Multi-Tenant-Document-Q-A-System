@@ -29,7 +29,14 @@ import { PageHeader } from "@/components/ui/page-header";
 import { DEFAULT_PAGE_SIZE, Pagination } from "@/components/ui/pagination";
 import { SectionHeader } from "@/components/ui/section-header";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 
 type RangeFilter = "all" | "24h" | "7d" | "30d";
 
@@ -45,7 +52,9 @@ export default function UsagePage() {
   const { user } = useAuth();
   const [range, setRange] = useState<RangeFilter>("all");
   const [eventsPage, setEventsPage] = useState(1);
-  const [referenceNowMs, setReferenceNowMs] = useState<number>(() => Date.now());
+  const [referenceNowMs, setReferenceNowMs] = useState<number>(() =>
+    Date.now(),
+  );
 
   const usageQuery = useQuery({
     queryKey: ["llm-usage"],
@@ -68,18 +77,19 @@ export default function UsagePage() {
 
   const eventSeries = useMemo(
     () =>
-      [...filteredRecent]
-        .reverse()
-        .map((r, idx) => ({
-          label: `#${idx + 1}`,
-          latency_ms: r.latency_ms,
-          tokens: r.total_tokens,
-          cost_usd: r.estimated_cost_usd,
-        })),
+      [...filteredRecent].reverse().map((r, idx) => ({
+        label: `#${idx + 1}`,
+        latency_ms: r.latency_ms,
+        tokens: r.total_tokens,
+        cost_usd: r.estimated_cost_usd,
+      })),
     [filteredRecent],
   );
 
-  const eventsTotalPages = Math.max(1, Math.ceil(filteredRecent.length / DEFAULT_PAGE_SIZE));
+  const eventsTotalPages = Math.max(
+    1,
+    Math.ceil(filteredRecent.length / DEFAULT_PAGE_SIZE),
+  );
   const safeEventsPage = Math.min(eventsPage, eventsTotalPages);
   const pagedRecent = useMemo(
     () =>
@@ -118,7 +128,10 @@ export default function UsagePage() {
           />
 
           {usageQuery.error && (
-            <ErrorState message="Failed to load LLM usage metrics." onRetry={() => usageQuery.refetch()} />
+            <ErrorState
+              message="Failed to load LLM usage metrics."
+              onRetry={() => usageQuery.refetch()}
+            />
           )}
 
           {/* Metric Row */}
@@ -143,7 +156,12 @@ export default function UsagePage() {
             <MetricCard
               label="Total Tokens"
               value={formatNumber(data?.total_tokens)}
-              icon={<Cpu className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />}
+              icon={
+                <Cpu
+                  className="h-4 w-4 text-[var(--accent)]"
+                  aria-hidden="true"
+                />
+              }
               loading={usageQuery.isLoading}
             />
             <MetricCard
@@ -176,12 +194,33 @@ export default function UsagePage() {
               ) : (
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={data?.by_model ?? []}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#27272a" vertical={false} />
-                    <XAxis dataKey="model" tick={{ fill: "#a1a1aa", fontSize: 11 }} axisLine={{ stroke: "#27272a" }} />
-                    <YAxis tick={{ fill: "#a1a1aa", fontSize: 11 }} axisLine={{ stroke: "#27272a" }} />
+                    <CartesianGrid
+                      strokeDasharray="3 3"
+                      stroke="#27272a"
+                      vertical={false}
+                    />
+                    <XAxis
+                      dataKey="model"
+                      tick={{ fill: "#a1a1aa", fontSize: 11 }}
+                      axisLine={{ stroke: "#27272a" }}
+                    />
+                    <YAxis
+                      tick={{ fill: "#a1a1aa", fontSize: 11 }}
+                      axisLine={{ stroke: "#27272a" }}
+                    />
                     <Tooltip contentStyle={TOOLTIP_STYLE} />
-                    <Bar dataKey="total_tokens" name="Total Tokens" fill="#8b9cfb" radius={[4, 4, 0, 0]} />
-                    <Bar dataKey="requests" name="Requests" fill="#60a5fa" radius={[4, 4, 0, 0]} />
+                    <Bar
+                      dataKey="total_tokens"
+                      name="Total Tokens"
+                      fill="#8b9cfb"
+                      radius={[4, 4, 0, 0]}
+                    />
+                    <Bar
+                      dataKey="requests"
+                      name="Requests"
+                      fill="#60a5fa"
+                      radius={[4, 4, 0, 0]}
+                    />
                   </BarChart>
                 </ResponsiveContainer>
               )}
@@ -201,9 +240,21 @@ export default function UsagePage() {
               ) : (
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart data={eventSeries}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#27272a" vertical={false} />
-                    <XAxis dataKey="label" tick={{ fill: "#a1a1aa", fontSize: 11 }} axisLine={{ stroke: "#27272a" }} />
-                    <YAxis tick={{ fill: "#a1a1aa", fontSize: 11 }} axisLine={{ stroke: "#27272a" }} unit=" ms" />
+                    <CartesianGrid
+                      strokeDasharray="3 3"
+                      stroke="#27272a"
+                      vertical={false}
+                    />
+                    <XAxis
+                      dataKey="label"
+                      tick={{ fill: "#a1a1aa", fontSize: 11 }}
+                      axisLine={{ stroke: "#27272a" }}
+                    />
+                    <YAxis
+                      tick={{ fill: "#a1a1aa", fontSize: 11 }}
+                      axisLine={{ stroke: "#27272a" }}
+                      unit=" ms"
+                    />
                     <Tooltip contentStyle={TOOLTIP_STYLE} />
                     <Line
                       type="monotone"
@@ -240,34 +291,53 @@ export default function UsagePage() {
                   <Table className="table-fixed">
                     <TableHeader>
                       <TableRow className="hover:bg-transparent">
-                        <TableHead className="w-[34%]">Provider / Model</TableHead>
+                        <TableHead className="w-[34%]">
+                          Provider / Model
+                        </TableHead>
                         <TableHead className="w-[120px]">Status</TableHead>
-                        <TableHead className="w-[150px]">Tokens (In / Out)</TableHead>
+                        <TableHead className="w-[150px]">
+                          Tokens (In / Out)
+                        </TableHead>
                         <TableHead className="w-[110px]">Latency</TableHead>
-                        <TableHead className="w-[100px] text-right">Cost</TableHead>
+                        <TableHead className="w-[100px] text-right">
+                          Cost
+                        </TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
                       {pagedRecent.map((rec) => (
                         <TableRow key={rec.id}>
                           <TableCell className="min-w-0 font-medium">
-                            <div className="truncate" title={`${rec.provider} · ${rec.model}`}>
-                              {rec.provider} · <span className="font-mono text-[12px]">{rec.model}</span>
+                            <div
+                              className="truncate"
+                              title={`${rec.provider} · ${rec.model}`}
+                            >
+                              {rec.provider} ·{" "}
+                              <span className="font-mono text-[12px]">
+                                {rec.model}
+                              </span>
                             </div>
                           </TableCell>
                           <TableCell>
                             <StatusBadge
                               status={rec.success === 1 ? "success" : "danger"}
-                              label={rec.success === 1 ? "ok" : rec.error_code || "failed"}
+                              label={
+                                rec.success === 1
+                                  ? "ok"
+                                  : rec.error_code || "failed"
+                              }
                             />
                           </TableCell>
                           <TableCell className="tabular-nums text-[var(--text-secondary)]">
-                            {formatNumber(rec.input_tokens)} / {formatNumber(rec.output_tokens)}
+                            {formatNumber(rec.input_tokens)} /{" "}
+                            {formatNumber(rec.output_tokens)}
                           </TableCell>
                           <TableCell className="tabular-nums text-[var(--text-secondary)]">
                             {formatLatency(rec.latency_ms)}
                           </TableCell>
-                          <TableCell className="text-right tabular-nums">{formatUsd(rec.estimated_cost_usd)}</TableCell>
+                          <TableCell className="text-right tabular-nums">
+                            {formatUsd(rec.estimated_cost_usd)}
+                          </TableCell>
                         </TableRow>
                       ))}
                     </TableBody>

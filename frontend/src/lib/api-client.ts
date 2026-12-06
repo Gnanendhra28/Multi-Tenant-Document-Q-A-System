@@ -44,7 +44,13 @@ export class ApiClientError extends Error {
     status: number,
     detail: string,
     requestId: string | null = null,
-    meta?: { code?: string | null; stage?: string | null; duplicate?: boolean; document_id?: string | null; chunks?: number | null },
+    meta?: {
+      code?: string | null;
+      stage?: string | null;
+      duplicate?: boolean;
+      document_id?: string | null;
+      chunks?: number | null;
+    },
   ) {
     super(detail);
     this.name = "ApiClientError";
@@ -71,7 +77,8 @@ async function requestJson<T>(
   options: RequestInit & { retries?: number } = {},
 ): Promise<T> {
   const { retries = 0, ...init } = options;
-  const maxAttempts = init.method && init.method !== "GET" ? 1 : 1 + Math.max(0, retries);
+  const maxAttempts =
+    init.method && init.method !== "GET" ? 1 : 1 + Math.max(0, retries);
 
   let lastError: unknown;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -92,14 +99,21 @@ async function requestJson<T>(
         ) {
           unauthorizedHandler();
         }
-        const body = await res.json().catch(() => ({ detail: res.statusText || "Request failed" }));
-        const err = new ApiClientError(res.status, body.detail || "Request failed", requestId, {
-          code: body.code,
-          stage: body.stage,
-          duplicate: body.duplicate,
-          document_id: body.document_id,
-          chunks: body.chunks,
-        });
+        const body = await res
+          .json()
+          .catch(() => ({ detail: res.statusText || "Request failed" }));
+        const err = new ApiClientError(
+          res.status,
+          body.detail || "Request failed",
+          requestId,
+          {
+            code: body.code,
+            stage: body.stage,
+            duplicate: body.duplicate,
+            document_id: body.document_id,
+            chunks: body.chunks,
+          },
+        );
         if (attempt + 1 < maxAttempts && [502, 503, 504].includes(res.status)) {
           lastError = err;
           await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
@@ -121,8 +135,10 @@ async function requestJson<T>(
 const EXTENSION_MIME_MAP: Record<string, string> = {
   ".pdf": "application/pdf",
   ".txt": "text/plain",
-  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  ".docx":
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".pptx":
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   ".csv": "text/csv",
 };
 
@@ -142,7 +158,10 @@ export function resolveUploadMime(file: Pick<File, "name" | "type">): string {
 
 export const apiClient = {
   // Authentication
-  loginAccount(payload: { tenant: string; username: string; password: string }, signal?: AbortSignal) {
+  loginAccount(
+    payload: { tenant: string; username: string; password: string },
+    signal?: AbortSignal,
+  ) {
     return requestJson<{ user: SessionUser }>("/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -192,7 +211,10 @@ export const apiClient = {
     });
   },
   getAuthCapabilities(signal?: AbortSignal) {
-    return requestJson<{ tenant_key_recovery_enabled: boolean }>("/api/auth/capabilities", { signal });
+    return requestJson<{ tenant_key_recovery_enabled: boolean }>(
+      "/api/auth/capabilities",
+      { signal },
+    );
   },
   changeOwnPassword(
     payload: { current_password: string; new_password: string },
@@ -206,14 +228,21 @@ export const apiClient = {
     });
   },
   logout() {
-    return requestJson<{ status: string }>("/api/auth/logout", { method: "POST" });
+    return requestJson<{ status: string }>("/api/auth/logout", {
+      method: "POST",
+    });
   },
   me(signal?: AbortSignal) {
-    return requestJson<{ user: SessionUser | null }>("/api/auth/me", { signal });
+    return requestJson<{ user: SessionUser | null }>("/api/auth/me", {
+      signal,
+    });
   },
 
   // Platform Owner (isolated BFF + cookie boundary)
-  platformLogin(payload: { username: string; password: string }, signal?: AbortSignal) {
+  platformLogin(
+    payload: { username: string; password: string },
+    signal?: AbortSignal,
+  ) {
     return requestJson<{ owner: PlatformOwner }>("/api/platform/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -222,26 +251,45 @@ export const apiClient = {
     });
   },
   platformLogout() {
-    return requestJson<{ status: string }>("/api/platform/auth/logout", { method: "POST" });
-  },
-  platformMe(signal?: AbortSignal) {
-    return requestJson<{ owner: PlatformOwner | null }>("/api/platform/auth/me", { signal });
-  },
-  platformListTenants(signal?: AbortSignal) {
-    return requestJson<PlatformTenantItem[]>("/api/platform/proxy/v1/platform/tenants", { signal, retries: 1 });
-  },
-  platformCreateTenant(
-    payload: { name: string; admin_username: string; expires_in_hours?: number },
-    signal?: AbortSignal,
-  ) {
-    return requestJson<PlatformProvisionResponse>("/api/platform/proxy/v1/platform/tenants", {
+    return requestJson<{ status: string }>("/api/platform/auth/logout", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      signal,
     });
   },
-  platformUpdateTenantStatus(tenantId: string, status: TenantStatus, signal?: AbortSignal) {
+  platformMe(signal?: AbortSignal) {
+    return requestJson<{ owner: PlatformOwner | null }>(
+      "/api/platform/auth/me",
+      { signal },
+    );
+  },
+  platformListTenants(signal?: AbortSignal) {
+    return requestJson<PlatformTenantItem[]>(
+      "/api/platform/proxy/v1/platform/tenants",
+      { signal, retries: 1 },
+    );
+  },
+  platformCreateTenant(
+    payload: {
+      name: string;
+      admin_username: string;
+      expires_in_hours?: number;
+    },
+    signal?: AbortSignal,
+  ) {
+    return requestJson<PlatformProvisionResponse>(
+      "/api/platform/proxy/v1/platform/tenants",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal,
+      },
+    );
+  },
+  platformUpdateTenantStatus(
+    tenantId: string,
+    status: TenantStatus,
+    signal?: AbortSignal,
+  ) {
     return requestJson<{ id: string; status: TenantStatus }>(
       `/api/platform/proxy/v1/platform/tenants/${encodeURIComponent(tenantId)}/status`,
       {
@@ -269,7 +317,11 @@ export const apiClient = {
   },
   platformReplaceCompanyAdmin(
     tenantId: string,
-    payload: { new_username?: string; promote_user_id?: string; expires_in_hours?: number },
+    payload: {
+      new_username?: string;
+      promote_user_id?: string;
+      expires_in_hours?: number;
+    },
     signal?: AbortSignal,
   ) {
     return requestJson<PlatformReplaceAdminResponse>(
@@ -283,41 +335,62 @@ export const apiClient = {
     );
   },
   platformHealth(signal?: AbortSignal) {
-    return requestJson<PlatformHealth>("/api/platform/proxy/v1/platform/health", { signal, retries: 1 });
+    return requestJson<PlatformHealth>(
+      "/api/platform/proxy/v1/platform/health",
+      { signal, retries: 1 },
+    );
   },
   platformAuditLogs(limitRows = 50, signal?: AbortSignal) {
-    return requestJson<PlatformAuditLog[]>(`/api/platform/proxy/v1/platform/audit?limit_rows=${limitRows}`, {
-      signal,
-      retries: 1,
-    });
+    return requestJson<PlatformAuditLog[]>(
+      `/api/platform/proxy/v1/platform/audit?limit_rows=${limitRows}`,
+      {
+        signal,
+        retries: 1,
+      },
+    );
   },
 
   // Health
   health(signal?: AbortSignal) {
-    return requestJson<{ status: string }>("/api/proxy/health", { signal, retries: 1 });
+    return requestJson<{ status: string }>("/api/proxy/health", {
+      signal,
+      retries: 1,
+    });
   },
   systemHealth(signal?: AbortSignal) {
-    return requestJson<SystemHealth>("/api/proxy/v1/system/health", { signal, retries: 1 });
+    return requestJson<SystemHealth>("/api/proxy/v1/system/health", {
+      signal,
+      retries: 1,
+    });
   },
 
   // Documents & Ingestion Jobs
   listDocuments(limit = 50, offset = 0, signal?: AbortSignal) {
-    return requestJson<DocumentItem[]>(`/api/proxy/v1/documents?limit=${limit}&offset=${offset}`, {
-      signal,
-      retries: 1,
-    });
+    return requestJson<DocumentItem[]>(
+      `/api/proxy/v1/documents?limit=${limit}&offset=${offset}`,
+      {
+        signal,
+        retries: 1,
+      },
+    );
   },
   getDocument(id: string, signal?: AbortSignal) {
-    return requestJson<DocumentDetail>(`/api/proxy/v1/documents/${encodeURIComponent(id)}`, {
-      signal,
-      retries: 1,
-    });
+    return requestJson<DocumentDetail>(
+      `/api/proxy/v1/documents/${encodeURIComponent(id)}`,
+      {
+        signal,
+        retries: 1,
+      },
+    );
   },
   getDocumentMetadata(id: string, signal?: AbortSignal) {
-    return requestJson<DocumentMetadata>(`/api/proxy/v1/documents/${encodeURIComponent(id)}/metadata`, {
-      signal,
-      retries: 1,
-    });
+    return requestJson<DocumentMetadata>(
+      `/api/proxy/v1/documents/${encodeURIComponent(id)}/metadata`,
+      {
+        signal,
+        retries: 1,
+      },
+    );
   },
   deleteDocument(id: string) {
     return requestJson<{ status: string; id: string; title: string }>(
@@ -326,12 +399,21 @@ export const apiClient = {
     );
   },
   listJobs(limit = 50, signal?: AbortSignal) {
-    return requestJson<IngestionJob[]>(`/api/proxy/v1/jobs?limit=${limit}`, { signal, retries: 1 });
+    return requestJson<IngestionJob[]>(`/api/proxy/v1/jobs?limit=${limit}`, {
+      signal,
+      retries: 1,
+    });
   },
   getJob(id: string, signal?: AbortSignal) {
-    return requestJson<IngestionJob>(`/api/proxy/v1/jobs/${encodeURIComponent(id)}`, { signal, retries: 1 });
+    return requestJson<IngestionJob>(
+      `/api/proxy/v1/jobs/${encodeURIComponent(id)}`,
+      { signal, retries: 1 },
+    );
   },
-  async enqueueUpload(file: File, signal?: AbortSignal): Promise<EnqueueResponse> {
+  async enqueueUpload(
+    file: File,
+    signal?: AbortSignal,
+  ): Promise<EnqueueResponse> {
     const buffer = await file.arrayBuffer();
     return requestJson<EnqueueResponse>("/api/proxy/v1/jobs", {
       method: "POST",
@@ -376,34 +458,58 @@ export const apiClient = {
 
   // Admin Usage & User Management
   tenantUsage(signal?: AbortSignal) {
-    return requestJson<TenantUsage>("/api/proxy/v1/usage", { signal, retries: 1 });
-  },
-  llmUsage(signal?: AbortSignal) {
-    return requestJson<LLMUsageSummary>("/api/proxy/v1/usage/llm", { signal, retries: 1 });
-  },
-  listUsers(signal?: AbortSignal) {
-    return requestJson<UserAccount[]>("/api/proxy/v1/users", { signal, retries: 1 });
-  },
-  createUser(payload: { username: string; password: string; role: ManageableUserRole }, signal?: AbortSignal) {
-    return requestJson<{ id: string; role: ManageableUserRole }>("/api/proxy/v1/users", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+    return requestJson<TenantUsage>("/api/proxy/v1/usage", {
       signal,
+      retries: 1,
     });
   },
-  updateUserRole(userId: string, role: ManageableUserRole, signal?: AbortSignal) {
-    return requestJson<{ id: string; role: UserRole; status: "active" | "disabled" }>(
-      `/api/proxy/v1/users/${encodeURIComponent(userId)}`,
+  llmUsage(signal?: AbortSignal) {
+    return requestJson<LLMUsageSummary>("/api/proxy/v1/usage/llm", {
+      signal,
+      retries: 1,
+    });
+  },
+  listUsers(signal?: AbortSignal) {
+    return requestJson<UserAccount[]>("/api/proxy/v1/users", {
+      signal,
+      retries: 1,
+    });
+  },
+  createUser(
+    payload: { username: string; password: string; role: ManageableUserRole },
+    signal?: AbortSignal,
+  ) {
+    return requestJson<{ id: string; role: ManageableUserRole }>(
+      "/api/proxy/v1/users",
       {
-        method: "PATCH",
+        method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ role }),
+        body: JSON.stringify(payload),
         signal,
       },
     );
   },
-  resetUserPassword(userId: string, expires_in_hours = 24, signal?: AbortSignal) {
+  updateUserRole(
+    userId: string,
+    role: ManageableUserRole,
+    signal?: AbortSignal,
+  ) {
+    return requestJson<{
+      id: string;
+      role: UserRole;
+      status: "active" | "disabled";
+    }>(`/api/proxy/v1/users/${encodeURIComponent(userId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ role }),
+      signal,
+    });
+  },
+  resetUserPassword(
+    userId: string,
+    expires_in_hours = 24,
+    signal?: AbortSignal,
+  ) {
     return requestJson<UserPasswordResetResponse>(
       `/api/proxy/v1/users/${encodeURIComponent(userId)}/reset-password`,
       {
@@ -414,33 +520,50 @@ export const apiClient = {
       },
     );
   },
-  updateUserStatus(userId: string, status: "active" | "disabled", signal?: AbortSignal) {
-    return requestJson<{ id: string; role: UserRole; status: "active" | "disabled" }>(
-      `/api/proxy/v1/users/${encodeURIComponent(userId)}`,
+  updateUserStatus(
+    userId: string,
+    status: "active" | "disabled",
+    signal?: AbortSignal,
+  ) {
+    return requestJson<{
+      id: string;
+      role: UserRole;
+      status: "active" | "disabled";
+    }>(`/api/proxy/v1/users/${encodeURIComponent(userId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status }),
+      signal,
+    });
+  },
+  rotateTenantKey(signal?: AbortSignal) {
+    return requestJson<{ tenant_key: string; rotated_at: number }>(
+      "/api/proxy/v1/tenant-key/rotate",
       {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status }),
+        method: "POST",
         signal,
       },
     );
   },
-  rotateTenantKey(signal?: AbortSignal) {
-    return requestJson<{ tenant_key: string; rotated_at: number }>("/api/proxy/v1/tenant-key/rotate", {
-      method: "POST",
-      signal,
-    });
-  },
   revokeUser(userId: string, signal?: AbortSignal) {
-    return requestJson<{ status: string; id: string }>(`/api/proxy/v1/users/${encodeURIComponent(userId)}`, {
-      method: "DELETE",
-      signal,
-    });
+    return requestJson<{ status: string; id: string }>(
+      `/api/proxy/v1/users/${encodeURIComponent(userId)}`,
+      {
+        method: "DELETE",
+        signal,
+      },
+    );
   },
   listInvites(signal?: AbortSignal) {
-    return requestJson<InviteItem[]>("/api/proxy/v1/invites", { signal, retries: 1 });
+    return requestJson<InviteItem[]>("/api/proxy/v1/invites", {
+      signal,
+      retries: 1,
+    });
   },
-  createInvite(payload: { role: InviteRole; expires_in_hours?: number }, signal?: AbortSignal) {
+  createInvite(
+    payload: { role: InviteRole; expires_in_hours?: number },
+    signal?: AbortSignal,
+  ) {
     return requestJson<InviteCreateResponse>("/api/proxy/v1/invites", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -449,9 +572,12 @@ export const apiClient = {
     });
   },
   revokeInvite(inviteId: string, signal?: AbortSignal) {
-    return requestJson<{ status: string; id: string }>(`/api/proxy/v1/invites/${encodeURIComponent(inviteId)}`, {
-      method: "DELETE",
-      signal,
-    });
+    return requestJson<{ status: string; id: string }>(
+      `/api/proxy/v1/invites/${encodeURIComponent(inviteId)}`,
+      {
+        method: "DELETE",
+        signal,
+      },
+    );
   },
 };

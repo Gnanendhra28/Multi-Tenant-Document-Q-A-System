@@ -44,12 +44,27 @@ import { DEFAULT_PAGE_SIZE, Pagination } from "@/components/ui/pagination";
 import { SectionHeader } from "@/components/ui/section-header";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge, type SemanticStatus } from "@/components/ui/status-badge";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 
 function toStatus(state: string): SemanticStatus {
-  if (state === "healthy" || state === "active" || state === "closed") return "success";
-  if (state === "degraded" || state === "pending" || state === "half_open") return "warning";
-  if (state === "suspended" || state === "unavailable" || state === "open" || state === "disabled") return "danger";
+  if (state === "healthy" || state === "active" || state === "closed")
+    return "success";
+  if (state === "degraded" || state === "pending" || state === "half_open")
+    return "warning";
+  if (
+    state === "suspended" ||
+    state === "unavailable" ||
+    state === "open" ||
+    state === "disabled"
+  )
+    return "danger";
   return "neutral";
 }
 
@@ -76,13 +91,19 @@ export default function PlatformConsolePage() {
   } | null>(null);
   const [copied, setCopied] = useState<"link" | "token" | null>(null);
 
-  const [statusTarget, setStatusTarget] = useState<PlatformTenantItem | null>(null);
+  const [statusTarget, setStatusTarget] = useState<PlatformTenantItem | null>(
+    null,
+  );
   const [updatingStatus, setUpdatingStatus] = useState(false);
 
-  const [deleteTarget, setDeleteTarget] = useState<PlatformTenantItem | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<PlatformTenantItem | null>(
+    null,
+  );
   const [deletingCompany, setDeletingCompany] = useState(false);
 
-  const [replaceTarget, setReplaceTarget] = useState<PlatformTenantItem | null>(null);
+  const [replaceTarget, setReplaceTarget] = useState<PlatformTenantItem | null>(
+    null,
+  );
   const [replaceMode, setReplaceMode] = useState<"new" | "promote">("new");
   const [replaceNewUsername, setReplaceNewUsername] = useState("");
   const [replacePromoteUserId, setReplacePromoteUserId] = useState("");
@@ -130,7 +151,8 @@ export default function PlatformConsolePage() {
 
   const targetUsersQuery = useQuery({
     queryKey: ["platform-tenant-users", replaceTarget?.id],
-    queryFn: ({ signal }) => apiClient.platformListTenantUsers(replaceTarget!.id, signal),
+    queryFn: ({ signal }) =>
+      apiClient.platformListTenantUsers(replaceTarget!.id, signal),
     enabled: !!owner && !!replaceTarget,
   });
 
@@ -145,7 +167,9 @@ export default function PlatformConsolePage() {
     setActionError(null);
     setActionSuccess(null);
     if (!companyName.trim() || !adminUsername.trim()) {
-      setActionError("Company name and initial Company Admin username are required.");
+      setActionError(
+        "Company name and initial Company Admin username are required.",
+      );
       return;
     }
     setCreating(true);
@@ -162,12 +186,16 @@ export default function PlatformConsolePage() {
       });
       setCompanyName("");
       setAdminUsername("");
-      setActionSuccess(`Provisioned "${res.tenant.name}" and issued activation invite for "${res.company_admin.username}".`);
+      setActionSuccess(
+        `Provisioned "${res.tenant.name}" and issued activation invite for "${res.company_admin.username}".`,
+      );
       queryClient.invalidateQueries({ queryKey: ["platform-tenants"] });
       queryClient.invalidateQueries({ queryKey: ["platform-health"] });
       queryClient.invalidateQueries({ queryKey: ["platform-audit"] });
     } catch (err) {
-      setActionError(err instanceof ApiClientError ? err.detail : "Failed to create company");
+      setActionError(
+        err instanceof ApiClientError ? err.detail : "Failed to create company",
+      );
     } finally {
       setCreating(false);
     }
@@ -175,7 +203,8 @@ export default function PlatformConsolePage() {
 
   const handleToggleCompanyStatus = async () => {
     if (!statusTarget) return;
-    const nextStatus = statusTarget.status === "active" ? "suspended" : "active";
+    const nextStatus =
+      statusTarget.status === "active" ? "suspended" : "active";
     setActionError(null);
     setActionSuccess(null);
     setUpdatingStatus(true);
@@ -191,7 +220,9 @@ export default function PlatformConsolePage() {
       queryClient.invalidateQueries({ queryKey: ["platform-health"] });
       queryClient.invalidateQueries({ queryKey: ["platform-audit"] });
     } catch (err) {
-      setActionError(err instanceof ApiClientError ? err.detail : "Status update failed");
+      setActionError(
+        err instanceof ApiClientError ? err.detail : "Status update failed",
+      );
     } finally {
       setUpdatingStatus(false);
     }
@@ -204,13 +235,17 @@ export default function PlatformConsolePage() {
     setDeletingCompany(true);
     try {
       await apiClient.platformDeleteTenant(deleteTarget.id);
-      setActionSuccess(`Deleted company "${deleteTarget.name}" and purged its workspace data.`);
+      setActionSuccess(
+        `Deleted company "${deleteTarget.name}" and purged its workspace data.`,
+      );
       setDeleteTarget(null);
       queryClient.invalidateQueries({ queryKey: ["platform-tenants"] });
       queryClient.invalidateQueries({ queryKey: ["platform-health"] });
       queryClient.invalidateQueries({ queryKey: ["platform-audit"] });
     } catch (err) {
-      setActionError(err instanceof ApiClientError ? err.detail : "Company deletion failed");
+      setActionError(
+        err instanceof ApiClientError ? err.detail : "Company deletion failed",
+      );
     } finally {
       setDeletingCompany(false);
     }
@@ -235,7 +270,10 @@ export default function PlatformConsolePage() {
     }
     setReplacing(true);
     try {
-      const res = await apiClient.platformReplaceCompanyAdmin(replaceTarget.id, payload);
+      const res = await apiClient.platformReplaceCompanyAdmin(
+        replaceTarget.id,
+        payload,
+      );
       setIssuedActivation({
         companyName: replaceTarget.name,
         username: res.company_admin.username,
@@ -251,7 +289,11 @@ export default function PlatformConsolePage() {
       queryClient.invalidateQueries({ queryKey: ["platform-tenants"] });
       queryClient.invalidateQueries({ queryKey: ["platform-audit"] });
     } catch (err) {
-      setActionError(err instanceof ApiClientError ? err.detail : "Company Admin replacement failed");
+      setActionError(
+        err instanceof ApiClientError
+          ? err.detail
+          : "Company Admin replacement failed",
+      );
     } finally {
       setReplacing(false);
     }
@@ -274,19 +316,27 @@ export default function PlatformConsolePage() {
   const companies = tenantsQuery.data ?? [];
   const health = healthQuery.data;
   const auditLogs = auditQuery.data ?? [];
-  const companiesTotalPages = Math.max(1, Math.ceil(companies.length / DEFAULT_PAGE_SIZE));
+  const companiesTotalPages = Math.max(
+    1,
+    Math.ceil(companies.length / DEFAULT_PAGE_SIZE),
+  );
   const safeCompaniesPage = Math.min(companiesPage, companiesTotalPages);
   const pagedCompanies = companies.slice(
     (safeCompaniesPage - 1) * DEFAULT_PAGE_SIZE,
     safeCompaniesPage * DEFAULT_PAGE_SIZE,
   );
-  const auditTotalPages = Math.max(1, Math.ceil(auditLogs.length / DEFAULT_PAGE_SIZE));
+  const auditTotalPages = Math.max(
+    1,
+    Math.ceil(auditLogs.length / DEFAULT_PAGE_SIZE),
+  );
   const safeAuditPage = Math.min(auditPage, auditTotalPages);
   const pagedAuditLogs = auditLogs.slice(
     (safeAuditPage - 1) * DEFAULT_PAGE_SIZE,
     safeAuditPage * DEFAULT_PAGE_SIZE,
   );
-  const candidates = (targetUsersQuery.data ?? []).filter((u) => u.role !== "company_admin");
+  const candidates = (targetUsersQuery.data ?? []).filter(
+    (u) => u.role !== "company_admin",
+  );
   const activationUrl =
     issuedActivation && typeof window !== "undefined"
       ? `${window.location.origin}/activate?token=${encodeURIComponent(issuedActivation.token)}`
@@ -301,14 +351,28 @@ export default function PlatformConsolePage() {
           <div className="flex h-7 w-7 items-center justify-center rounded-[6px] border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]">
             <Shield className="h-3.5 w-3.5" aria-hidden="true" />
           </div>
-          <span className="text-[13px] font-semibold">Platform Control Plane</span>
+          <span className="text-[13px] font-semibold">
+            Platform Control Plane
+          </span>
           <Badge variant="default">system_owner</Badge>
         </div>
 
         <div className="flex items-center gap-3">
-          {health && <StatusBadge status={toStatus(health.status)} label={`Platform: ${health.status}`} />}
-          <span className="hidden text-[12px] text-[var(--text-secondary)] sm:inline">{owner.username}</span>
-          <Button type="button" variant="ghost" size="sm" onClick={handleLogout}>
+          {health && (
+            <StatusBadge
+              status={toStatus(health.status)}
+              label={`Platform: ${health.status}`}
+            />
+          )}
+          <span className="hidden text-[12px] text-[var(--text-secondary)] sm:inline">
+            {owner.username}
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={handleLogout}
+          >
             <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
             Sign out
           </Button>
@@ -340,17 +404,22 @@ export default function PlatformConsolePage() {
         {actionError && <Alert variant="danger">{actionError}</Alert>}
         {actionSuccess && <Alert variant="success">{actionSuccess}</Alert>}
         {(tenantsQuery.error || healthQuery.error) && (
-          <ErrorState message="Unable to load platform telemetry." onRetry={() => tenantsQuery.refetch()} />
+          <ErrorState
+            message="Unable to load platform telemetry."
+            onRetry={() => tenantsQuery.refetch()}
+          />
         )}
 
         {issuedActivation && (
           <div className="space-y-2.5 rounded-[10px] border border-[var(--accent-border)] bg-[var(--accent-soft)] p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[13px] font-semibold text-[var(--text-primary)]">
-                Single-Use Company Admin Activation ({issuedActivation.companyName} · {issuedActivation.username})
+                Single-Use Company Admin Activation (
+                {issuedActivation.companyName} · {issuedActivation.username})
               </span>
               <span className="text-[11px] text-[var(--text-secondary)]">
-                Shown once — deliver securely before {new Date(issuedActivation.expires * 1000).toLocaleString()}
+                Shown once — deliver securely before{" "}
+                {new Date(issuedActivation.expires * 1000).toLocaleString()}
               </span>
             </div>
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -358,17 +427,32 @@ export default function PlatformConsolePage() {
                 {activationUrl}
               </code>
               <div className="flex gap-2 shrink-0">
-                <Button type="button" variant="outline" size="sm" onClick={() => copyActivation("link", activationUrl)}>
-                  {copied === "link" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => copyActivation("link", activationUrl)}
+                >
+                  {copied === "link" ? (
+                    <Check className="h-3.5 w-3.5" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
                   Copy Link
                 </Button>
                 <Button
                   type="button"
                   variant="secondary"
                   size="sm"
-                  onClick={() => copyActivation("token", issuedActivation.token)}
+                  onClick={() =>
+                    copyActivation("token", issuedActivation.token)
+                  }
                 >
-                  {copied === "token" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copied === "token" ? (
+                    <Check className="h-3.5 w-3.5" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
                   Copy Token
                 </Button>
               </div>
@@ -380,7 +464,9 @@ export default function PlatformConsolePage() {
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <MetricCard
             label="Companies"
-            value={formatNumber(health?.metrics.total_tenants ?? companies.length)}
+            value={formatNumber(
+              health?.metrics.total_tenants ?? companies.length,
+            )}
             subtitle={`${health?.metrics.active_tenants ?? 0} active · ${health?.metrics.suspended_tenants ?? 0} suspended`}
             icon={<Building2 className="h-4 w-4" />}
           />
@@ -410,7 +496,12 @@ export default function PlatformConsolePage() {
             <SectionHeader
               title="Create Company"
               description="Atomically provisions a company workspace and issues one Company Admin activation link."
-              actions={<Plus className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />}
+              actions={
+                <Plus
+                  className="h-4 w-4 text-[var(--accent)]"
+                  aria-hidden="true"
+                />
+              }
             />
             <form onSubmit={handleCreateCompany} className="mt-5 space-y-4">
               <div className="space-y-1.5">
@@ -423,7 +514,9 @@ export default function PlatformConsolePage() {
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="admin-username">Initial Company Admin Username</Label>
+                <Label htmlFor="admin-username">
+                  Initial Company Admin Username
+                </Label>
                 <Input
                   id="admin-username"
                   placeholder="alice.admin"
@@ -458,35 +551,55 @@ export default function PlatformConsolePage() {
                   <Table>
                     <TableHeader>
                       <TableRow className="hover:bg-transparent">
-                        <TableHead className="whitespace-nowrap">Company</TableHead>
-                        <TableHead className="whitespace-nowrap">Status</TableHead>
-                        <TableHead className="whitespace-nowrap">Company Admin</TableHead>
-                        <TableHead className="whitespace-nowrap text-right">U / D / LLM</TableHead>
-                        <TableHead className="whitespace-nowrap text-right">Actions</TableHead>
+                        <TableHead className="whitespace-nowrap">
+                          Company
+                        </TableHead>
+                        <TableHead className="whitespace-nowrap">
+                          Status
+                        </TableHead>
+                        <TableHead className="whitespace-nowrap">
+                          Company Admin
+                        </TableHead>
+                        <TableHead className="whitespace-nowrap text-right">
+                          U / D / LLM
+                        </TableHead>
+                        <TableHead className="whitespace-nowrap text-right">
+                          Actions
+                        </TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
                       {pagedCompanies.map((c) => (
                         <TableRow key={c.id}>
-                          <TableCell className="whitespace-nowrap font-medium">{c.name}</TableCell>
+                          <TableCell className="whitespace-nowrap font-medium">
+                            {c.name}
+                          </TableCell>
                           <TableCell className="whitespace-nowrap">
-                            <StatusBadge status={toStatus(c.status)} label={c.status} />
+                            <StatusBadge
+                              status={toStatus(c.status)}
+                              label={c.status}
+                            />
                           </TableCell>
                           <TableCell className="whitespace-nowrap">
                             {c.company_admin_username ? (
                               <div className="flex items-center gap-1.5 text-[12px]">
                                 <span>{c.company_admin_username}</span>
                                 <StatusBadge
-                                  status={toStatus(c.company_admin_status || "active")}
+                                  status={toStatus(
+                                    c.company_admin_status || "active",
+                                  )}
                                   label={c.company_admin_status || "active"}
                                 />
                               </div>
                             ) : (
-                              <span className="text-[12px] text-[var(--warning)]">Unassigned (0 admins)</span>
+                              <span className="text-[12px] text-[var(--warning)]">
+                                Unassigned (0 admins)
+                              </span>
                             )}
                           </TableCell>
                           <TableCell className="whitespace-nowrap text-right font-mono text-[12px] text-[var(--text-secondary)]">
-                            {c.user_count} / {c.document_count} / {c.llm_request_count}
+                            {c.user_count} / {c.document_count} /{" "}
+                            {c.llm_request_count}
                           </TableCell>
                           <TableCell className="whitespace-nowrap text-right">
                             <div className="inline-flex items-center gap-1">
@@ -503,22 +616,37 @@ export default function PlatformConsolePage() {
                                   setReplacePromoteUserId("");
                                 }}
                               >
-                                <UserCog className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
+                                <UserCog
+                                  className="h-3.5 w-3.5 text-[var(--accent)]"
+                                  aria-hidden="true"
+                                />
                               </Button>
                               <Button
                                 type="button"
                                 variant="ghost"
                                 size="sm"
                                 aria-label={
-                                  c.status === "active" ? `Suspend ${c.name}` : `Activate ${c.name}`
+                                  c.status === "active"
+                                    ? `Suspend ${c.name}`
+                                    : `Activate ${c.name}`
                                 }
-                                title={c.status === "active" ? "Suspend Company" : "Activate Company"}
+                                title={
+                                  c.status === "active"
+                                    ? "Suspend Company"
+                                    : "Activate Company"
+                                }
                                 onClick={() => setStatusTarget(c)}
                               >
                                 {c.status === "active" ? (
-                                  <ShieldOff className="h-3.5 w-3.5 text-[var(--warning)]" aria-hidden="true" />
+                                  <ShieldOff
+                                    className="h-3.5 w-3.5 text-[var(--warning)]"
+                                    aria-hidden="true"
+                                  />
                                 ) : (
-                                  <ShieldCheck className="h-3.5 w-3.5 text-[var(--success)]" aria-hidden="true" />
+                                  <ShieldCheck
+                                    className="h-3.5 w-3.5 text-[var(--success)]"
+                                    aria-hidden="true"
+                                  />
                                 )}
                               </Button>
                               <Button
@@ -529,7 +657,10 @@ export default function PlatformConsolePage() {
                                 title="Delete Company"
                                 onClick={() => setDeleteTarget(c)}
                               >
-                                <Trash2 className="h-3.5 w-3.5 text-[#f87171]" aria-hidden="true" />
+                                <Trash2
+                                  className="h-3.5 w-3.5 text-[#f87171]"
+                                  aria-hidden="true"
+                                />
                               </Button>
                             </div>
                           </TableCell>
@@ -561,35 +692,50 @@ export default function PlatformConsolePage() {
               <div className="mt-4 space-y-4">
                 <div className="grid grid-cols-2 gap-2.5 text-[12px]">
                   <div className="rounded-[6px] border border-[var(--border-subtle)] p-2.5">
-                    <div className="text-[var(--text-muted)]">Database / Redis</div>
+                    <div className="text-[var(--text-muted)]">
+                      Database / Redis
+                    </div>
                     <div className="mt-1 font-medium">
                       {health.database} / {health.redis}
                     </div>
                   </div>
                   <div className="rounded-[6px] border border-[var(--border-subtle)] p-2.5">
-                    <div className="text-[var(--text-muted)]">Worker Heartbeat</div>
+                    <div className="text-[var(--text-muted)]">
+                      Worker Heartbeat
+                    </div>
                     <div className="mt-1 font-medium">
                       {health.worker}
-                      {health.worker_heartbeat_age_s !== null ? ` (${health.worker_heartbeat_age_s}s ago)` : ""}
+                      {health.worker_heartbeat_age_s !== null
+                        ? ` (${health.worker_heartbeat_age_s}s ago)`
+                        : ""}
                     </div>
                   </div>
                 </div>
                 <div className="space-y-1.5">
                   {Object.entries(health.llm_providers).length === 0 ? (
-                    <p className="text-[12px] text-[var(--text-muted)]">No LLM provider invocations recorded yet.</p>
+                    <p className="text-[12px] text-[var(--text-muted)]">
+                      No LLM provider invocations recorded yet.
+                    </p>
                   ) : (
-                    Object.entries(health.llm_providers).map(([name, entry]) => (
-                      <div
-                        key={name}
-                        className="flex items-center justify-between rounded-[6px] border border-[var(--border-subtle)] px-3 py-2 text-[12px]"
-                      >
-                        <span className="font-mono">{name}</span>
-                        <div className="flex items-center gap-3">
-                          <span className="text-[var(--text-muted)]">{formatLatency(entry.avg_latency_ms)}</span>
-                          <StatusBadge status={toStatus(entry.circuit_state)} label={entry.circuit_state} />
+                    Object.entries(health.llm_providers).map(
+                      ([name, entry]) => (
+                        <div
+                          key={name}
+                          className="flex items-center justify-between rounded-[6px] border border-[var(--border-subtle)] px-3 py-2 text-[12px]"
+                        >
+                          <span className="font-mono">{name}</span>
+                          <div className="flex items-center gap-3">
+                            <span className="text-[var(--text-muted)]">
+                              {formatLatency(entry.avg_latency_ms)}
+                            </span>
+                            <StatusBadge
+                              status={toStatus(entry.circuit_state)}
+                              label={entry.circuit_state}
+                            />
+                          </div>
                         </div>
-                      </div>
-                    ))
+                      ),
+                    )
                   )}
                 </div>
               </div>
@@ -609,7 +755,9 @@ export default function PlatformConsolePage() {
                   <TableRow className="hover:bg-transparent">
                     <TableHead>Action</TableHead>
                     <TableHead className="w-[120px]">Tenant</TableHead>
-                    <TableHead className="w-[180px] text-right">Timestamp</TableHead>
+                    <TableHead className="w-[180px] text-right">
+                      Timestamp
+                    </TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -621,7 +769,9 @@ export default function PlatformConsolePage() {
                         </div>
                       </TableCell>
                       <TableCell className="font-mono text-[11px] text-[var(--text-muted)]">
-                        {log.target_tenant_id ? log.target_tenant_id.slice(0, 8) + "…" : "platform"}
+                        {log.target_tenant_id
+                          ? log.target_tenant_id.slice(0, 8) + "…"
+                          : "platform"}
                       </TableCell>
                       <TableCell className="text-right text-[11px] text-[var(--text-secondary)]">
                         {new Date(log.created_at * 1000).toLocaleString()}
@@ -645,13 +795,21 @@ export default function PlatformConsolePage() {
       <ConfirmDialog
         open={!!statusTarget}
         onOpenChange={(open) => !open && setStatusTarget(null)}
-        title={statusTarget?.status === "active" ? "Suspend Company Workspace" : "Reactivate Company Workspace"}
+        title={
+          statusTarget?.status === "active"
+            ? "Suspend Company Workspace"
+            : "Reactivate Company Workspace"
+        }
         description={
           statusTarget?.status === "active"
             ? `Suspending "${statusTarget.name}" immediately revokes all active user sessions, blocks logins/invites, and pauses background ingestion jobs.`
             : `Reactivate "${statusTarget?.name}" and allow authorized users and queued jobs to resume?`
         }
-        confirmLabel={statusTarget?.status === "active" ? "Suspend Company" : "Activate Company"}
+        confirmLabel={
+          statusTarget?.status === "active"
+            ? "Suspend Company"
+            : "Activate Company"
+        }
         destructive={statusTarget?.status === "active"}
         busy={updatingStatus}
         onConfirm={handleToggleCompanyStatus}
@@ -672,12 +830,18 @@ export default function PlatformConsolePage() {
         onConfirm={handleDeleteCompany}
       />
 
-      <Dialog open={!!replaceTarget} onOpenChange={(open) => !open && setReplaceTarget(null)}>
+      <Dialog
+        open={!!replaceTarget}
+        onOpenChange={(open) => !open && setReplaceTarget(null)}
+      >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Replace Company Admin ({replaceTarget?.name})</DialogTitle>
+            <DialogTitle>
+              Replace Company Admin ({replaceTarget?.name})
+            </DialogTitle>
             <DialogDescription>
-              The outgoing Company Admin is demoted to member, disabled, and all their active sessions are revoked.
+              The outgoing Company Admin is demoted to member, disabled, and all
+              their active sessions are revoked.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleReplaceAdmin} className="space-y-4">
@@ -702,7 +866,9 @@ export default function PlatformConsolePage() {
 
             {replaceMode === "new" ? (
               <div className="space-y-1.5">
-                <Label htmlFor="replace-new-username">New Company Admin Username</Label>
+                <Label htmlFor="replace-new-username">
+                  New Company Admin Username
+                </Label>
                 <Input
                   id="replace-new-username"
                   placeholder="new.admin"
@@ -712,7 +878,9 @@ export default function PlatformConsolePage() {
               </div>
             ) : (
               <div className="space-y-1.5">
-                <Label htmlFor="replace-promote-user">Select Existing Company User</Label>
+                <Label htmlFor="replace-promote-user">
+                  Select Existing Company User
+                </Label>
                 <select
                   id="replace-promote-user"
                   value={replacePromoteUserId}
@@ -730,7 +898,11 @@ export default function PlatformConsolePage() {
             )}
 
             <div className="flex justify-end gap-2">
-              <Button type="button" variant="outline" onClick={() => setReplaceTarget(null)}>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setReplaceTarget(null)}
+              >
                 Cancel
               </Button>
               <Button type="submit" disabled={replacing}>

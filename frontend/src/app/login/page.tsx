@@ -6,7 +6,17 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Database, Eye, EyeOff, KeyRound, Layers3, LockKeyhole, Shield, ShieldCheck, UserPlus } from "lucide-react";
+import {
+  Database,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Layers3,
+  LockKeyhole,
+  Shield,
+  ShieldCheck,
+  UserPlus,
+} from "lucide-react";
 import { apiClient, ApiClientError } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
 import { Alert } from "@/components/ui/alert";
@@ -26,9 +36,16 @@ const tokenSchema = z.object({
 });
 
 const inviteSchema = z.object({
-  invite_token: z.string().trim().min(16, "Valid invite token is required").max(256),
+  invite_token: z
+    .string()
+    .trim()
+    .min(16, "Valid invite token is required")
+    .max(256),
   username: z.string().trim().min(1, "Username is required").max(120),
-  password: z.string().min(12, "Password must be at least 12 characters").max(256),
+  password: z
+    .string()
+    .min(12, "Password must be at least 12 characters")
+    .max(256),
 });
 
 type AccountForm = z.infer<typeof accountSchema>;
@@ -52,7 +69,11 @@ function SecretToggleButton({
       aria-pressed={shown}
       className="absolute inset-y-0 right-0 flex items-center px-2.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
     >
-      {shown ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
+      {shown ? (
+        <EyeOff className="h-4 w-4" aria-hidden="true" />
+      ) : (
+        <Eye className="h-4 w-4" aria-hidden="true" />
+      )}
     </button>
   );
 }
@@ -63,7 +84,9 @@ function LoginFormInner() {
   const params = useSearchParams();
   const expired = params.get("expired") === "1";
   const inviteParam = params.get("invite") || "";
-  const [activeTab, setActiveTab] = useState<string>(inviteParam ? "invite" : "account");
+  const [activeTab, setActiveTab] = useState<string>(
+    inviteParam ? "invite" : "account",
+  );
   const [error, setError] = useState<string | null>(null);
   const [showAccountPassword, setShowAccountPassword] = useState(false);
   const [showInviteToken, setShowInviteToken] = useState(false);
@@ -81,7 +104,9 @@ function LoginFormInner() {
   useEffect(() => {
     apiClient
       .getAuthCapabilities()
-      .then((cap) => setRecoveryEnabled(Boolean(cap.tenant_key_recovery_enabled)))
+      .then((cap) =>
+        setRecoveryEnabled(Boolean(cap.tenant_key_recovery_enabled)),
+      )
       .catch(() => setRecoveryEnabled(false));
   }, []);
 
@@ -125,7 +150,11 @@ function LoginFormInner() {
       setUser(res.user);
       router.replace("/dashboard");
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.detail : "Recovery key validation failed");
+      setError(
+        err instanceof ApiClientError
+          ? err.detail
+          : "Recovery key validation failed",
+      );
     }
   };
 
@@ -136,7 +165,9 @@ function LoginFormInner() {
       setUser(res.user);
       router.replace("/dashboard");
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.detail : "Invite activation failed");
+      setError(
+        err instanceof ApiClientError ? err.detail : "Invite activation failed",
+      );
     }
   };
 
@@ -154,7 +185,9 @@ function LoginFormInner() {
                 <div className="text-[14px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
                   Document Intelligence
                 </div>
-                <div className="text-[11px] text-[var(--text-muted)]">Multi-Tenant Q&amp;A Platform</div>
+                <div className="text-[11px] text-[var(--text-muted)]">
+                  Multi-Tenant Q&amp;A Platform
+                </div>
               </div>
             </div>
 
@@ -163,41 +196,67 @@ function LoginFormInner() {
                 Grounded enterprise search &amp; verification.
               </h1>
               <p className="text-[13px] leading-relaxed text-[var(--text-secondary)]">
-                Tenant-isolated ingestion, hybrid vector and BM25 retrieval, verifiable page citations, and audited
-                LLM governance.
+                Tenant-isolated ingestion, hybrid vector and BM25 retrieval,
+                verifiable page citations, and audited LLM governance.
               </p>
             </div>
 
             <div className="space-y-3 border-t border-[var(--border-subtle)] pt-5 text-[12px]">
               <div className="flex items-start gap-2.5">
-                <Database className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                <Database
+                  className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                  aria-hidden="true"
+                />
                 <div>
-                  <div className="font-medium text-[var(--text-primary)]">Database Tenant Isolation</div>
-                  <div className="text-[var(--text-muted)]">Transaction-local PostgreSQL RLS and RBAC</div>
+                  <div className="font-medium text-[var(--text-primary)]">
+                    Database Tenant Isolation
+                  </div>
+                  <div className="text-[var(--text-muted)]">
+                    Transaction-local PostgreSQL RLS and RBAC
+                  </div>
                 </div>
               </div>
               <div className="flex items-start gap-2.5">
-                <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                <ShieldCheck
+                  className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                  aria-hidden="true"
+                />
                 <div>
-                  <div className="font-medium text-[var(--text-primary)]">Invite-Gated Onboarding</div>
-                  <div className="text-[var(--text-muted)]">Single-use member invites and company admin activation</div>
+                  <div className="font-medium text-[var(--text-primary)]">
+                    Invite-Gated Onboarding
+                  </div>
+                  <div className="text-[var(--text-muted)]">
+                    Single-use member invites and company admin activation
+                  </div>
                 </div>
               </div>
             </div>
           </div>
 
           <div className="mt-8 space-y-2 border-t border-[var(--border-subtle)] pt-4 text-[11px] text-[var(--text-muted)]">
-            <div>Session transport uses HttpOnly cookies with zero browser token storage.</div>
+            <div>
+              Session transport uses HttpOnly cookies with zero browser token
+              storage.
+            </div>
             <div className="flex flex-wrap items-center gap-3 pt-1">
-              <Link href="/activate" className="text-[var(--accent)] hover:underline">
+              <Link
+                href="/activate"
+                className="text-[var(--accent)] hover:underline"
+              >
                 Activate Company Admin
               </Link>
               <span>·</span>
-              <Link href="/reset-password" className="text-[var(--accent)] hover:underline">
+              <Link
+                href="/reset-password"
+                className="text-[var(--accent)] hover:underline"
+              >
                 Reset Password
               </Link>
               <span>·</span>
-              <Link href="/platform/login" className="inline-flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+              <Link
+                href="/platform/login"
+                className="inline-flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              >
                 <Shield className="h-3 w-3" aria-hidden="true" />
                 Platform Console
               </Link>
@@ -212,13 +271,16 @@ function LoginFormInner() {
               Access your workspace
             </h2>
             <p className="text-[13px] text-[var(--text-secondary)]">
-              Sign in with company account credentials or redeem a workspace invite.
+              Sign in with company account credentials or redeem a workspace
+              invite.
             </p>
           </div>
 
           <div className="space-y-4">
             {expired && (
-              <Alert variant="warning">Your session expired or was revoked. Please sign in again.</Alert>
+              <Alert variant="warning">
+                Your session expired or was revoked. Please sign in again.
+              </Alert>
             )}
             {error && <Alert variant="danger">{error}</Alert>}
 
@@ -241,7 +303,11 @@ function LoginFormInner() {
               </TabsList>
 
               <TabsContent value="account">
-                <form onSubmit={accountForm.handleSubmit(onAccountSubmit)} className="space-y-4" noValidate>
+                <form
+                  onSubmit={accountForm.handleSubmit(onAccountSubmit)}
+                  className="space-y-4"
+                  noValidate
+                >
                   <div className="space-y-1.5">
                     <Label htmlFor="tenant">Tenant Name</Label>
                     <Input
@@ -249,11 +315,18 @@ function LoginFormInner() {
                       placeholder="AcmeDemo"
                       autoComplete="organization"
                       aria-invalid={!!accountForm.formState.errors.tenant}
-                      aria-describedby={accountForm.formState.errors.tenant ? "tenant-error" : undefined}
+                      aria-describedby={
+                        accountForm.formState.errors.tenant
+                          ? "tenant-error"
+                          : undefined
+                      }
                       {...accountForm.register("tenant")}
                     />
                     {accountForm.formState.errors.tenant && (
-                      <p id="tenant-error" className="text-[12px] text-[#f87171]">
+                      <p
+                        id="tenant-error"
+                        className="text-[12px] text-[#f87171]"
+                      >
                         {accountForm.formState.errors.tenant.message}
                       </p>
                     )}
@@ -265,11 +338,18 @@ function LoginFormInner() {
                       placeholder="alice"
                       autoComplete="username"
                       aria-invalid={!!accountForm.formState.errors.username}
-                      aria-describedby={accountForm.formState.errors.username ? "username-error" : undefined}
+                      aria-describedby={
+                        accountForm.formState.errors.username
+                          ? "username-error"
+                          : undefined
+                      }
                       {...accountForm.register("username")}
                     />
                     {accountForm.formState.errors.username && (
-                      <p id="username-error" className="text-[12px] text-[#f87171]">
+                      <p
+                        id="username-error"
+                        className="text-[12px] text-[#f87171]"
+                      >
                         {accountForm.formState.errors.username.message}
                       </p>
                     )}
@@ -283,7 +363,11 @@ function LoginFormInner() {
                         autoComplete="current-password"
                         className="pr-9"
                         aria-invalid={!!accountForm.formState.errors.password}
-                        aria-describedby={accountForm.formState.errors.password ? "password-error" : undefined}
+                        aria-describedby={
+                          accountForm.formState.errors.password
+                            ? "password-error"
+                            : undefined
+                        }
                         {...accountForm.register("password")}
                       />
                       <SecretToggleButton
@@ -293,19 +377,32 @@ function LoginFormInner() {
                       />
                     </div>
                     {accountForm.formState.errors.password && (
-                      <p id="password-error" className="text-[12px] text-[#f87171]">
+                      <p
+                        id="password-error"
+                        className="text-[12px] text-[#f87171]"
+                      >
                         {accountForm.formState.errors.password.message}
                       </p>
                     )}
                   </div>
-                  <Button type="submit" className="w-full" disabled={accountForm.formState.isSubmitting}>
-                    {accountForm.formState.isSubmitting ? "Signing in…" : "Sign in"}
+                  <Button
+                    type="submit"
+                    className="w-full"
+                    disabled={accountForm.formState.isSubmitting}
+                  >
+                    {accountForm.formState.isSubmitting
+                      ? "Signing in…"
+                      : "Sign in"}
                   </Button>
                 </form>
               </TabsContent>
 
               <TabsContent value="invite">
-                <form onSubmit={inviteForm.handleSubmit(onInviteSubmit)} className="space-y-4" noValidate>
+                <form
+                  onSubmit={inviteForm.handleSubmit(onInviteSubmit)}
+                  className="space-y-4"
+                  noValidate
+                >
                   <div className="space-y-1.5">
                     <Label htmlFor="invite-token">Invite Token</Label>
                     <div className="relative">
@@ -315,8 +412,14 @@ function LoginFormInner() {
                         autoComplete="off"
                         className="pr-9"
                         placeholder="Paste single-use workspace invite token"
-                        aria-invalid={!!inviteForm.formState.errors.invite_token}
-                        aria-describedby={inviteForm.formState.errors.invite_token ? "invite-token-error" : undefined}
+                        aria-invalid={
+                          !!inviteForm.formState.errors.invite_token
+                        }
+                        aria-describedby={
+                          inviteForm.formState.errors.invite_token
+                            ? "invite-token-error"
+                            : undefined
+                        }
                         {...inviteForm.register("invite_token")}
                       />
                       <SecretToggleButton
@@ -326,7 +429,10 @@ function LoginFormInner() {
                       />
                     </div>
                     {inviteForm.formState.errors.invite_token && (
-                      <p id="invite-token-error" className="text-[12px] text-[#f87171]">
+                      <p
+                        id="invite-token-error"
+                        className="text-[12px] text-[#f87171]"
+                      >
                         {inviteForm.formState.errors.invite_token.message}
                       </p>
                     )}
@@ -338,17 +444,26 @@ function LoginFormInner() {
                       placeholder="jane.doe"
                       autoComplete="username"
                       aria-invalid={!!inviteForm.formState.errors.username}
-                      aria-describedby={inviteForm.formState.errors.username ? "invite-username-error" : undefined}
+                      aria-describedby={
+                        inviteForm.formState.errors.username
+                          ? "invite-username-error"
+                          : undefined
+                      }
                       {...inviteForm.register("username")}
                     />
                     {inviteForm.formState.errors.username && (
-                      <p id="invite-username-error" className="text-[12px] text-[#f87171]">
+                      <p
+                        id="invite-username-error"
+                        className="text-[12px] text-[#f87171]"
+                      >
                         {inviteForm.formState.errors.username.message}
                       </p>
                     )}
                   </div>
                   <div className="space-y-1.5">
-                    <Label htmlFor="invite-password">Create Password (min 12 chars)</Label>
+                    <Label htmlFor="invite-password">
+                      Create Password (min 12 chars)
+                    </Label>
                     <div className="relative">
                       <Input
                         id="invite-password"
@@ -356,7 +471,11 @@ function LoginFormInner() {
                         autoComplete="new-password"
                         className="pr-9"
                         aria-invalid={!!inviteForm.formState.errors.password}
-                        aria-describedby={inviteForm.formState.errors.password ? "invite-password-error" : undefined}
+                        aria-describedby={
+                          inviteForm.formState.errors.password
+                            ? "invite-password-error"
+                            : undefined
+                        }
                         {...inviteForm.register("password")}
                       />
                       <SecretToggleButton
@@ -366,13 +485,22 @@ function LoginFormInner() {
                       />
                     </div>
                     {inviteForm.formState.errors.password && (
-                      <p id="invite-password-error" className="text-[12px] text-[#f87171]">
+                      <p
+                        id="invite-password-error"
+                        className="text-[12px] text-[#f87171]"
+                      >
                         {inviteForm.formState.errors.password.message}
                       </p>
                     )}
                   </div>
-                  <Button type="submit" className="w-full" disabled={inviteForm.formState.isSubmitting}>
-                    {inviteForm.formState.isSubmitting ? "Creating account…" : "Activate Account & Sign in"}
+                  <Button
+                    type="submit"
+                    className="w-full"
+                    disabled={inviteForm.formState.isSubmitting}
+                  >
+                    {inviteForm.formState.isSubmitting
+                      ? "Creating account…"
+                      : "Activate Account & Sign in"}
                   </Button>
                 </form>
               </TabsContent>
@@ -386,10 +514,16 @@ function LoginFormInner() {
                   className="inline-flex items-center gap-1.5 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                 >
                   <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
-                  {showRecoveryForm ? "Hide Emergency Recovery" : "Break-Glass Tenant Root Key Recovery"}
+                  {showRecoveryForm
+                    ? "Hide Emergency Recovery"
+                    : "Break-Glass Tenant Root Key Recovery"}
                 </button>
                 {showRecoveryForm && (
-                  <form onSubmit={tokenForm.handleSubmit(onTokenSubmit)} className="mt-3 space-y-3" noValidate>
+                  <form
+                    onSubmit={tokenForm.handleSubmit(onTokenSubmit)}
+                    className="mt-3 space-y-3"
+                    noValidate
+                  >
                     <div className="space-y-1.5">
                       <Label htmlFor="token">Tenant Recovery Root Key</Label>
                       <div className="relative">
@@ -408,11 +542,20 @@ function LoginFormInner() {
                         />
                       </div>
                       {tokenForm.formState.errors.token && (
-                        <p className="text-[12px] text-[#f87171]">{tokenForm.formState.errors.token.message}</p>
+                        <p className="text-[12px] text-[#f87171]">
+                          {tokenForm.formState.errors.token.message}
+                        </p>
                       )}
                     </div>
-                    <Button type="submit" variant="outline" className="w-full" disabled={tokenForm.formState.isSubmitting}>
-                      {tokenForm.formState.isSubmitting ? "Verifying…" : "Exchange Recovery Key"}
+                    <Button
+                      type="submit"
+                      variant="outline"
+                      className="w-full"
+                      disabled={tokenForm.formState.isSubmitting}
+                    >
+                      {tokenForm.formState.isSubmitting
+                        ? "Verifying…"
+                        : "Exchange Recovery Key"}
                     </Button>
                   </form>
                 )}

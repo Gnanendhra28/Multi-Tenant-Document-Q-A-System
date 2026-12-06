@@ -62,7 +62,7 @@ def test_structured_output_validation_and_repair():
 
     # Strict valid output
     ok = val.validate_raw('{"answer":"Leave is 20 days.","evidence_chunk_ids":["c1"],"insufficient_evidence":false}', allowed_chunk_ids=allowed)
-    assert ok.valid and ok.output.evidence_chunk_ids == ["c1"]
+    assert ok.valid and ok.output is not None and ok.output.evidence_chunk_ids == ["c1"]
 
     # Bounded markdown fence repair
     fenced = val.validate_raw('```json\n{"answer":"Leave is 20 days.","evidence_chunk_ids":["c1"],"insufficient_evidence":false}\n```', allowed_chunk_ids=allowed)
@@ -325,9 +325,12 @@ def test_model_routing_policies_and_controlled_failure():
     assert classify_task("Compare policies", [{"document_id": "d1"}, {"document_id": "d2"}]) == "multi_doc_synthesis"
     assert classify_task("Missing?", [], should_abstain=True) == "abstention"
 
-    assert router.route(tenant_id="t1", task_type="simple_factual", context_tokens=200, policy="cost_first").selected.model == "gpt-4o-mini"
-    assert router.route(tenant_id="t1", task_type="multi_doc_synthesis", context_tokens=200, policy="balanced").selected.model == "gpt-4o"
-    assert router.route(tenant_id="tenant-vip", task_type="simple_factual", context_tokens=200).selected.model == "gpt-4o"
+    d1 = router.route(tenant_id="t1", task_type="simple_factual", context_tokens=200, policy="cost_first")
+    assert d1.selected is not None and d1.selected.model == "gpt-4o-mini"
+    d2 = router.route(tenant_id="t1", task_type="multi_doc_synthesis", context_tokens=200, policy="balanced")
+    assert d2.selected is not None and d2.selected.model == "gpt-4o"
+    d3 = router.route(tenant_id="tenant-vip", task_type="simple_factual", context_tokens=200)
+    assert d3.selected is not None and d3.selected.model == "gpt-4o"
     assert router.route(tenant_id="t1", task_type="abstention", context_tokens=0).abstain_recommended is True
 
     # Controlled failure/abstention when capable model circuit is open or context exceeds budget

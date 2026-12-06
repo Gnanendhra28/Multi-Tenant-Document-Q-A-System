@@ -10,13 +10,23 @@ const STAGES = ["Uploaded", "Queued", "Processing", "Indexed"] as const;
 export function IngestionPipeline({ status }: { status: JobStatus }) {
   const isFailed = status === "failed";
   const activeStep =
-    status === "completed" ? 3 : status === "processing" ? 2 : status === "pending" ? 1 : 2;
+    status === "completed"
+      ? 3
+      : status === "processing"
+        ? 2
+        : status === "pending"
+          ? 1
+          : 2;
 
   return (
-    <div aria-label={`Ingestion status: ${status}`} className="flex flex-wrap items-center gap-1 text-[11px]">
+    <div
+      aria-label={`Ingestion status: ${status}`}
+      className="flex flex-wrap items-center gap-1 text-[11px]"
+    >
       {STAGES.map((label, idx) => {
         const done = !isFailed && idx <= activeStep;
-        const current = !isFailed && idx === activeStep && status !== "completed";
+        const current =
+          !isFailed && idx === activeStep && status !== "completed";
         const failedAtStage = isFailed && idx === 2;
         return (
           <React.Fragment key={label}>
@@ -33,7 +43,10 @@ export function IngestionPipeline({ status }: { status: JobStatus }) {
               {failedAtStage ? (
                 <XCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
               ) : current ? (
-                <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden="true" />
+                <Loader2
+                  className="h-3 w-3 shrink-0 animate-spin"
+                  aria-hidden="true"
+                />
               ) : done ? (
                 <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
               ) : (

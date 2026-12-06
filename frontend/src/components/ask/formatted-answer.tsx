@@ -76,7 +76,10 @@ function parseBlocks(answer: string): Block[] {
     const boldHeaderMatch = STANDALONE_BOLD_HEADER_RE.exec(trimmed);
     if (boldHeaderMatch) {
       flushParagraph();
-      blocks.push({ type: "heading", text: boldHeaderMatch[1].trim().replace(/:$/, "") });
+      blocks.push({
+        type: "heading",
+        text: boldHeaderMatch[1].trim().replace(/:$/, ""),
+      });
       continue;
     }
 
@@ -148,7 +151,10 @@ export function FormattedAnswer({ answer }: { answer: string }) {
         }
         if (block.type === "ul") {
           return (
-            <ul key={idx} className="list-disc space-y-1.5 pl-5 text-[var(--text-primary)]">
+            <ul
+              key={idx}
+              className="list-disc space-y-1.5 pl-5 text-[var(--text-primary)]"
+            >
               {block.items.map((item, i) => (
                 <li key={i} className="pl-0.5">
                   {renderInline(item)}
@@ -159,7 +165,10 @@ export function FormattedAnswer({ answer }: { answer: string }) {
         }
         if (block.type === "ol") {
           return (
-            <ol key={idx} className="list-decimal space-y-1.5 pl-5 text-[var(--text-primary)]">
+            <ol
+              key={idx}
+              className="list-decimal space-y-1.5 pl-5 text-[var(--text-primary)]"
+            >
               {block.items.map((item, i) => (
                 <li key={i} className="pl-0.5">
                   {renderInline(item)}

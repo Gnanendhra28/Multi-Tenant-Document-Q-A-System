@@ -5,7 +5,18 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Check, Copy, KeyRound, Link2, RotateCw, ShieldOff, Trash2, UserCheck, UserPlus, Users } from "lucide-react";
+import {
+  Check,
+  Copy,
+  KeyRound,
+  Link2,
+  RotateCw,
+  ShieldOff,
+  Trash2,
+  UserCheck,
+  UserPlus,
+  Users,
+} from "lucide-react";
 import { apiClient, ApiClientError } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
 import type {
@@ -31,12 +42,22 @@ import { PageHeader } from "@/components/ui/page-header";
 import { DEFAULT_PAGE_SIZE, Pagination } from "@/components/ui/pagination";
 import { SectionHeader } from "@/components/ui/section-header";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { UserAvatar } from "@/components/ui/user-avatar";
 
 const createUserSchema = z.object({
   username: z.string().min(1, "Username is required").max(120),
-  password: z.string().min(12, "Password must be at least 12 characters").max(256),
+  password: z
+    .string()
+    .min(12, "Password must be at least 12 characters")
+    .max(256),
   role: z.enum(["member", "reader"]),
 });
 
@@ -48,9 +69,13 @@ function roleBadgeVariant(role: UserRole): "default" | "info" | "secondary" {
   return "secondary";
 }
 
-function inviteState(inv: InviteItem): { status: "success" | "warning" | "neutral"; label: string } {
+function inviteState(inv: InviteItem): {
+  status: "success" | "warning" | "neutral";
+  label: string;
+} {
   if (inv.used_at) return { status: "neutral", label: "Used" };
-  if (inv.expires * 1000 <= Date.now()) return { status: "warning", label: "Expired" };
+  if (inv.expires * 1000 <= Date.now())
+    return { status: "warning", label: "Expired" };
   return { status: "success", label: "Active" };
 }
 
@@ -69,14 +94,15 @@ export default function UsersPage() {
   const [inviteRole, setInviteRole] = useState<InviteRole>("member");
   const [inviteHours, setInviteHours] = useState<number>(72);
   const [creatingInvite, setCreatingInvite] = useState(false);
-  const [generatedInvite, setGeneratedInvite] = useState<InviteCreateResponse | null>(null);
+  const [generatedInvite, setGeneratedInvite] =
+    useState<InviteCreateResponse | null>(null);
   const [generatedReset, setGeneratedReset] = useState<{
     username: string;
     data: UserPasswordResetResponse;
   } | null>(null);
-  const [copiedField, setCopiedField] = useState<"link" | "token" | "tenant_key" | "reset_link" | "reset_token" | null>(
-    null,
-  );
+  const [copiedField, setCopiedField] = useState<
+    "link" | "token" | "tenant_key" | "reset_link" | "reset_token" | null
+  >(null);
   const [rotatingKey, setRotatingKey] = useState(false);
   const [rotatedKey, setRotatedKey] = useState<string | null>(null);
   const [usersPage, setUsersPage] = useState(1);
@@ -112,11 +138,15 @@ export default function UsersPage() {
     setActionSuccess(null);
     try {
       await apiClient.createUser(values);
-      setActionSuccess(`Provisioned user "${values.username}" with role "${values.role}".`);
+      setActionSuccess(
+        `Provisioned user "${values.username}" with role "${values.role}".`,
+      );
       form.reset({ username: "", password: "", role: "member" });
       queryClient.invalidateQueries({ queryKey: ["users"] });
     } catch (err) {
-      setActionError(err instanceof ApiClientError ? err.detail : "Failed to create user");
+      setActionError(
+        err instanceof ApiClientError ? err.detail : "Failed to create user",
+      );
     }
   };
 
@@ -128,11 +158,17 @@ export default function UsersPage() {
       setActionSuccess(`Updated role to "${role}".`);
       queryClient.invalidateQueries({ queryKey: ["users"] });
     } catch (err) {
-      setActionError(err instanceof ApiClientError ? err.detail : "Failed to update role");
+      setActionError(
+        err instanceof ApiClientError ? err.detail : "Failed to update role",
+      );
     }
   };
 
-  const handleToggleUserStatus = async (userId: string, currentStatus: "active" | "disabled", username: string) => {
+  const handleToggleUserStatus = async (
+    userId: string,
+    currentStatus: "active" | "disabled",
+    username: string,
+  ) => {
     const nextStatus = currentStatus === "active" ? "disabled" : "active";
     setActionError(null);
     setActionSuccess(null);
@@ -145,7 +181,11 @@ export default function UsersPage() {
       );
       queryClient.invalidateQueries({ queryKey: ["users"] });
     } catch (err) {
-      setActionError(err instanceof ApiClientError ? err.detail : "Failed to update account status");
+      setActionError(
+        err instanceof ApiClientError
+          ? err.detail
+          : "Failed to update account status",
+      );
     }
   };
 
@@ -155,10 +195,16 @@ export default function UsersPage() {
     try {
       const res = await apiClient.resetUserPassword(userId);
       setGeneratedReset({ username, data: res });
-      setActionSuccess(`Issued single-use password reset token for "${username}" and revoked active sessions.`);
+      setActionSuccess(
+        `Issued single-use password reset token for "${username}" and revoked active sessions.`,
+      );
       queryClient.invalidateQueries({ queryKey: ["users"] });
     } catch (err) {
-      setActionError(err instanceof ApiClientError ? err.detail : "Failed to initiate password reset");
+      setActionError(
+        err instanceof ApiClientError
+          ? err.detail
+          : "Failed to initiate password reset",
+      );
     }
   };
 
@@ -169,9 +215,15 @@ export default function UsersPage() {
     try {
       const res = await apiClient.rotateTenantKey();
       setRotatedKey(res.tenant_key);
-      setActionSuccess("Rotated tenant recovery root key and invalidated previous sessions.");
+      setActionSuccess(
+        "Rotated tenant recovery root key and invalidated previous sessions.",
+      );
     } catch (err) {
-      setActionError(err instanceof ApiClientError ? err.detail : "Tenant key rotation failed");
+      setActionError(
+        err instanceof ApiClientError
+          ? err.detail
+          : "Tenant key rotation failed",
+      );
     } finally {
       setRotatingKey(false);
     }
@@ -182,12 +234,19 @@ export default function UsersPage() {
     setActionSuccess(null);
     setCreatingInvite(true);
     try {
-      const created = await apiClient.createInvite({ role: inviteRole, expires_in_hours: inviteHours });
+      const created = await apiClient.createInvite({
+        role: inviteRole,
+        expires_in_hours: inviteHours,
+      });
       setGeneratedInvite(created);
       setActionSuccess(`Generated single-use "${created.role}" invite token.`);
       queryClient.invalidateQueries({ queryKey: ["invites"] });
     } catch (err) {
-      setActionError(err instanceof ApiClientError ? err.detail : "Failed to generate invite");
+      setActionError(
+        err instanceof ApiClientError
+          ? err.detail
+          : "Failed to generate invite",
+      );
     } finally {
       setCreatingInvite(false);
     }
@@ -210,7 +269,9 @@ export default function UsersPage() {
       }
       setRevokeTarget(null);
     } catch (err) {
-      setActionError(err instanceof ApiClientError ? err.detail : "Revocation failed");
+      setActionError(
+        err instanceof ApiClientError ? err.detail : "Revocation failed",
+      );
     } finally {
       setRevoking(false);
     }
@@ -227,19 +288,27 @@ export default function UsersPage() {
 
   const accounts = usersQuery.data ?? [];
   const invites = invitesQuery.data ?? [];
-  const usersTotalPages = Math.max(1, Math.ceil(accounts.length / DEFAULT_PAGE_SIZE));
+  const usersTotalPages = Math.max(
+    1,
+    Math.ceil(accounts.length / DEFAULT_PAGE_SIZE),
+  );
   const safeUsersPage = Math.min(usersPage, usersTotalPages);
   const pagedAccounts = accounts.slice(
     (safeUsersPage - 1) * DEFAULT_PAGE_SIZE,
     safeUsersPage * DEFAULT_PAGE_SIZE,
   );
-  const invitesTotalPages = Math.max(1, Math.ceil(invites.length / DEFAULT_PAGE_SIZE));
+  const invitesTotalPages = Math.max(
+    1,
+    Math.ceil(invites.length / DEFAULT_PAGE_SIZE),
+  );
   const safeInvitesPage = Math.min(invitesPage, invitesTotalPages);
   const pagedInvites = invites.slice(
     (safeInvitesPage - 1) * DEFAULT_PAGE_SIZE,
     safeInvitesPage * DEFAULT_PAGE_SIZE,
   );
-  const recoveryEnabled = Boolean(capabilitiesQuery.data?.tenant_key_recovery_enabled);
+  const recoveryEnabled = Boolean(
+    capabilitiesQuery.data?.tenant_key_recovery_enabled,
+  );
   const inviteUrl =
     generatedInvite && typeof window !== "undefined"
       ? `${window.location.origin}/login?invite=${encodeURIComponent(generatedInvite.invite_token)}`
@@ -266,7 +335,10 @@ export default function UsersPage() {
           {actionError && <Alert variant="danger">{actionError}</Alert>}
           {actionSuccess && <Alert variant="success">{actionSuccess}</Alert>}
           {usersQuery.error && (
-            <ErrorState message="Unable to load tenant accounts." onRetry={() => usersQuery.refetch()} />
+            <ErrorState
+              message="Unable to load tenant accounts."
+              onRetry={() => usersQuery.refetch()}
+            />
           )}
 
           {generatedReset && (
@@ -276,7 +348,8 @@ export default function UsersPage() {
                   Password Reset Token for {generatedReset.username}
                 </span>
                 <span className="text-[11px] text-[var(--text-secondary)]">
-                  Shown once — share cleanly to complete reset on /reset-password
+                  Shown once — share cleanly to complete reset on
+                  /reset-password
                 </span>
               </div>
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -284,17 +357,32 @@ export default function UsersPage() {
                   {resetUrl}
                 </code>
                 <div className="flex gap-2 shrink-0">
-                  <Button type="button" variant="outline" size="sm" onClick={() => copyValue("reset_link", resetUrl)}>
-                    {copiedField === "reset_link" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => copyValue("reset_link", resetUrl)}
+                  >
+                    {copiedField === "reset_link" ? (
+                      <Check className="h-3.5 w-3.5" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
                     Copy Link
                   </Button>
                   <Button
                     type="button"
                     variant="secondary"
                     size="sm"
-                    onClick={() => copyValue("reset_token", generatedReset.data.reset_token)}
+                    onClick={() =>
+                      copyValue("reset_token", generatedReset.data.reset_token)
+                    }
                   >
-                    {copiedField === "reset_token" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    {copiedField === "reset_token" ? (
+                      <Check className="h-3.5 w-3.5" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
                     Copy Token
                   </Button>
                 </div>
@@ -308,21 +396,37 @@ export default function UsersPage() {
               <SectionHeader
                 title="Add Company User"
                 description="Argon2id passwords require 12–256 characters. Company Admin designation is platform-managed."
-                actions={<UserPlus className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />}
+                actions={
+                  <UserPlus
+                    className="h-4 w-4 text-[var(--accent)]"
+                    aria-hidden="true"
+                  />
+                }
               />
 
-              <form onSubmit={form.handleSubmit(onSubmit)} className="mt-5 space-y-4" noValidate>
+              <form
+                onSubmit={form.handleSubmit(onSubmit)}
+                className="mt-5 space-y-4"
+                noValidate
+              >
                 <div className="space-y-1.5">
                   <Label htmlFor="new-username">Username</Label>
                   <Input
                     id="new-username"
                     placeholder="jane.doe"
                     aria-invalid={!!form.formState.errors.username}
-                    aria-describedby={form.formState.errors.username ? "new-username-err" : undefined}
+                    aria-describedby={
+                      form.formState.errors.username
+                        ? "new-username-err"
+                        : undefined
+                    }
                     {...form.register("username")}
                   />
                   {form.formState.errors.username && (
-                    <p id="new-username-err" className="text-[12px] text-[#f87171]">
+                    <p
+                      id="new-username-err"
+                      className="text-[12px] text-[#f87171]"
+                    >
                       {form.formState.errors.username.message}
                     </p>
                   )}
@@ -334,11 +438,18 @@ export default function UsersPage() {
                     id="new-password"
                     type="password"
                     aria-invalid={!!form.formState.errors.password}
-                    aria-describedby={form.formState.errors.password ? "new-password-err" : undefined}
+                    aria-describedby={
+                      form.formState.errors.password
+                        ? "new-password-err"
+                        : undefined
+                    }
                     {...form.register("password")}
                   />
                   {form.formState.errors.password && (
-                    <p id="new-password-err" className="text-[12px] text-[#f87171]">
+                    <p
+                      id="new-password-err"
+                      className="text-[12px] text-[#f87171]"
+                    >
                       {form.formState.errors.password.message}
                     </p>
                   )}
@@ -352,11 +463,17 @@ export default function UsersPage() {
                     className="flex h-9 w-full rounded-[7px] border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] px-3 text-[13px] text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                   >
                     <option value="member">member (upload, search, ask)</option>
-                    <option value="reader">reader (search &amp; ask only)</option>
+                    <option value="reader">
+                      reader (search &amp; ask only)
+                    </option>
                   </select>
                 </div>
 
-                <Button type="submit" className="w-full" disabled={form.formState.isSubmitting}>
+                <Button
+                  type="submit"
+                  className="w-full"
+                  disabled={form.formState.isSubmitting}
+                >
                   {form.formState.isSubmitting ? "Creating…" : "Create User"}
                 </Button>
               </form>
@@ -368,7 +485,12 @@ export default function UsersPage() {
                 <SectionHeader
                   title={`Company Accounts (${accounts.length})`}
                   description="Member/Reader roles and revocations apply immediately server-side."
-                  actions={<Users className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />}
+                  actions={
+                    <Users
+                      className="h-4 w-4 text-[var(--text-muted)]"
+                      aria-hidden="true"
+                    />
+                  }
                 />
               </div>
 
@@ -389,13 +511,16 @@ export default function UsersPage() {
                           <TableHead className="w-[32%]">User</TableHead>
                           <TableHead className="w-[30%]">Role</TableHead>
                           <TableHead className="w-[104px]">Status</TableHead>
-                          <TableHead className="w-[128px] text-right">Actions</TableHead>
+                          <TableHead className="w-[128px] text-right">
+                            Actions
+                          </TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
                         {pagedAccounts.map((acct) => {
                           const isSelf = acct.id === user?.user_id;
-                          const isDesignatedAdmin = acct.role === "company_admin";
+                          const isDesignatedAdmin =
+                            acct.role === "company_admin";
                           return (
                             <TableRow key={acct.id}>
                               <TableCell className="min-w-0">
@@ -403,10 +528,15 @@ export default function UsersPage() {
                                   <UserAvatar username={acct.username} />
                                   <div className="min-w-0 flex-1">
                                     <div className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
-                                      <span className="truncate" title={acct.username}>
+                                      <span
+                                        className="truncate"
+                                        title={acct.username}
+                                      >
                                         {acct.username}
                                       </span>
-                                      {isSelf && <Badge variant="outline">you</Badge>}
+                                      {isSelf && (
+                                        <Badge variant="outline">you</Badge>
+                                      )}
                                     </div>
                                     <div className="truncate font-mono text-[11px] text-[var(--text-muted)]">
                                       {acct.id.slice(0, 10)}
@@ -416,12 +546,19 @@ export default function UsersPage() {
                               </TableCell>
                               <TableCell>
                                 <div className="flex items-center gap-2">
-                                  <Badge variant={roleBadgeVariant(acct.role)}>{acct.role}</Badge>
+                                  <Badge variant={roleBadgeVariant(acct.role)}>
+                                    {acct.role}
+                                  </Badge>
                                   {!isDesignatedAdmin && (
                                     <select
                                       aria-label={`Role for ${acct.username}`}
                                       value={acct.role}
-                                      onChange={(e) => handleRoleChange(acct.id, e.target.value as ManageableUserRole)}
+                                      onChange={(e) =>
+                                        handleRoleChange(
+                                          acct.id,
+                                          e.target.value as ManageableUserRole,
+                                        )
+                                      }
                                       className="h-7 rounded-[6px] border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] px-2 text-[12px] text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                                     >
                                       <option value="member">member</option>
@@ -450,7 +587,9 @@ export default function UsersPage() {
                               </TableCell>
                               <TableCell className="text-right">
                                 {isDesignatedAdmin ? (
-                                  <span className="text-[11px] text-[var(--text-muted)]">Platform Managed</span>
+                                  <span className="text-[11px] text-[var(--text-muted)]">
+                                    Platform Managed
+                                  </span>
                                 ) : (
                                   <div className="inline-flex items-center gap-1">
                                     <Button
@@ -458,11 +597,19 @@ export default function UsersPage() {
                                       variant="ghost"
                                       size="sm"
                                       disabled={acct.status !== "active"}
-                                      onClick={() => handleResetPassword(acct.id, acct.username)}
+                                      onClick={() =>
+                                        handleResetPassword(
+                                          acct.id,
+                                          acct.username,
+                                        )
+                                      }
                                       aria-label={`Reset password for ${acct.username}`}
                                       title="Reset Password"
                                     >
-                                      <KeyRound className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
+                                      <KeyRound
+                                        className="h-3.5 w-3.5 text-[var(--accent)]"
+                                        aria-hidden="true"
+                                      />
                                     </Button>
                                     <Button
                                       type="button"
@@ -472,7 +619,9 @@ export default function UsersPage() {
                                       onClick={() =>
                                         handleToggleUserStatus(
                                           acct.id,
-                                          acct.status === "disabled" ? "disabled" : "active",
+                                          acct.status === "disabled"
+                                            ? "disabled"
+                                            : "active",
                                           acct.username,
                                         )
                                       }
@@ -483,9 +632,15 @@ export default function UsersPage() {
                                       }
                                     >
                                       {acct.status === "disabled" ? (
-                                        <UserCheck className="h-3.5 w-3.5 text-[var(--success)]" aria-hidden="true" />
+                                        <UserCheck
+                                          className="h-3.5 w-3.5 text-[var(--success)]"
+                                          aria-hidden="true"
+                                        />
                                       ) : (
-                                        <ShieldOff className="h-3.5 w-3.5 text-[var(--warning)]" aria-hidden="true" />
+                                        <ShieldOff
+                                          className="h-3.5 w-3.5 text-[var(--warning)]"
+                                          aria-hidden="true"
+                                        />
                                       )}
                                     </Button>
                                     <Button
@@ -494,11 +649,18 @@ export default function UsersPage() {
                                       size="sm"
                                       disabled={isSelf}
                                       onClick={() =>
-                                        setRevokeTarget({ kind: "user", id: acct.id, label: acct.username })
+                                        setRevokeTarget({
+                                          kind: "user",
+                                          id: acct.id,
+                                          label: acct.username,
+                                        })
                                       }
                                       aria-label={`Revoke ${acct.username}`}
                                     >
-                                      <Trash2 className="h-3.5 w-3.5 text-[#f87171]" aria-hidden="true" />
+                                      <Trash2
+                                        className="h-3.5 w-3.5 text-[#f87171]"
+                                        aria-hidden="true"
+                                      />
                                     </Button>
                                   </div>
                                 )}
@@ -548,7 +710,12 @@ export default function UsersPage() {
                   <option value={72}>72 hours</option>
                   <option value={168}>7 days</option>
                 </select>
-                <Button type="button" size="sm" onClick={handleGenerateInvite} disabled={creatingInvite}>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={handleGenerateInvite}
+                  disabled={creatingInvite}
+                >
                   <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
                   {creatingInvite ? "Generating…" : "Generate Invite Link"}
                 </Button>
@@ -563,8 +730,12 @@ export default function UsersPage() {
                       Single-use invite generated (role: {generatedInvite.role})
                     </span>
                     <span className="text-[11px] text-[var(--text-secondary)]">
-                      Shown once — open the link directly or paste the token under{" "}
-                      <span className="font-medium text-[var(--text-primary)]">Accept Invite</span> on /login.
+                      Shown once — open the link directly or paste the token
+                      under{" "}
+                      <span className="font-medium text-[var(--text-primary)]">
+                        Accept Invite
+                      </span>{" "}
+                      on /login.
                     </span>
                   </div>
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -578,16 +749,26 @@ export default function UsersPage() {
                         size="sm"
                         onClick={() => copyValue("link", inviteUrl)}
                       >
-                        {copiedField === "link" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                        {copiedField === "link" ? (
+                          <Check className="h-3.5 w-3.5" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
                         Copy Link
                       </Button>
                       <Button
                         type="button"
                         variant="secondary"
                         size="sm"
-                        onClick={() => copyValue("token", generatedInvite.invite_token)}
+                        onClick={() =>
+                          copyValue("token", generatedInvite.invite_token)
+                        }
                       >
-                        {copiedField === "token" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                        {copiedField === "token" ? (
+                          <Check className="h-3.5 w-3.5" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
                         Copy Token
                       </Button>
                     </div>
@@ -609,10 +790,14 @@ export default function UsersPage() {
                     <TableHeader>
                       <TableRow className="hover:bg-transparent">
                         <TableHead className="w-[24%]">Invite ID</TableHead>
-                        <TableHead className="w-[140px]">Assigned Role</TableHead>
+                        <TableHead className="w-[140px]">
+                          Assigned Role
+                        </TableHead>
                         <TableHead className="w-[120px]">Status</TableHead>
                         <TableHead>Expires</TableHead>
-                        <TableHead className="w-[80px] text-right">Action</TableHead>
+                        <TableHead className="w-[80px] text-right">
+                          Action
+                        </TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -624,10 +809,15 @@ export default function UsersPage() {
                               {inv.id.slice(0, 12)}…
                             </TableCell>
                             <TableCell>
-                              <Badge variant={roleBadgeVariant(inv.role)}>{inv.role}</Badge>
+                              <Badge variant={roleBadgeVariant(inv.role)}>
+                                {inv.role}
+                              </Badge>
                             </TableCell>
                             <TableCell>
-                              <StatusBadge status={st.status} label={st.label} />
+                              <StatusBadge
+                                status={st.status}
+                                label={st.label}
+                              />
                             </TableCell>
                             <TableCell className="text-[12px] text-[var(--text-secondary)]">
                               {new Date(inv.expires * 1000).toLocaleString()}
@@ -646,7 +836,10 @@ export default function UsersPage() {
                                 }
                                 aria-label={`Revoke invite ${inv.id}`}
                               >
-                                <Trash2 className="h-3.5 w-3.5 text-[#f87171]" aria-hidden="true" />
+                                <Trash2
+                                  className="h-3.5 w-3.5 text-[#f87171]"
+                                  aria-hidden="true"
+                                />
                               </Button>
                             </TableCell>
                           </TableRow>
@@ -673,7 +866,12 @@ export default function UsersPage() {
                 <SectionHeader
                   title="Tenant Recovery Root Key"
                   description="Rotate the break-glass tenant recovery key. Rotating invalidates the prior key and exchanged recovery sessions immediately."
-                  actions={<KeyRound className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />}
+                  actions={
+                    <KeyRound
+                      className="h-4 w-4 text-[var(--accent)]"
+                      aria-hidden="true"
+                    />
+                  }
                 />
                 <Button
                   type="button"
@@ -697,7 +895,11 @@ export default function UsersPage() {
                     size="sm"
                     onClick={() => copyValue("tenant_key", rotatedKey)}
                   >
-                    {copiedField === "tenant_key" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    {copiedField === "tenant_key" ? (
+                      <Check className="h-3.5 w-3.5" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
                     Copy New Key
                   </Button>
                 </div>
@@ -709,23 +911,34 @@ export default function UsersPage() {
         <ConfirmDialog
           open={!!revokeTarget}
           onOpenChange={(open) => !open && setRevokeTarget(null)}
-          title={revokeTarget?.kind === "invite" ? "Revoke Workspace Invite" : "Revoke Tenant Account"}
+          title={
+            revokeTarget?.kind === "invite"
+              ? "Revoke Workspace Invite"
+              : "Revoke Tenant Account"
+          }
           description={
             revokeTarget?.kind === "invite" ? (
               <>
                 Revoke{" "}
-                <span className="font-semibold text-[var(--text-primary)]">{revokeTarget.label}</span>? Any
-                unredeemed link using this token will stop working immediately.
+                <span className="font-semibold text-[var(--text-primary)]">
+                  {revokeTarget.label}
+                </span>
+                ? Any unredeemed link using this token will stop working
+                immediately.
               </>
             ) : (
               <>
                 Are you sure you want to permanently revoke access for{" "}
-                <span className="font-semibold text-[var(--text-primary)]">{revokeTarget?.label}</span>? Existing
-                sessions will no longer authenticate.
+                <span className="font-semibold text-[var(--text-primary)]">
+                  {revokeTarget?.label}
+                </span>
+                ? Existing sessions will no longer authenticate.
               </>
             )
           }
-          confirmLabel={revokeTarget?.kind === "invite" ? "Revoke Invite" : "Revoke User"}
+          confirmLabel={
+            revokeTarget?.kind === "invite" ? "Revoke Invite" : "Revoke User"
+          }
           destructive
           busy={revoking}
           onConfirm={handleConfirmRevoke}

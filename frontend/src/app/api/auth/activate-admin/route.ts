@@ -22,14 +22,18 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const actRes = await fetch(`${BACKEND_URL}/v1/auth/activate-admin`, {
       method: "POST",
-      headers: forwardedClientHeaders(req, { "Content-Type": "application/json" }),
+      headers: forwardedClientHeaders(req, {
+        "Content-Type": "application/json",
+      }),
       body: JSON.stringify({
         activation_token: body.activation_token,
         password: body.password,
       }),
     });
     if (!actRes.ok) {
-      const err = await actRes.json().catch(() => ({ detail: "Activation failed" }));
+      const err = await actRes
+        .json()
+        .catch(() => ({ detail: "Activation failed" }));
       return noStore(NextResponse.json(err, { status: actRes.status }));
     }
     const actData = await actRes.json();
@@ -37,11 +41,15 @@ export async function POST(req: NextRequest) {
     const maxAge = Number(actData.expires_in || 3600);
 
     const meRes = await fetch(`${BACKEND_URL}/v1/me`, {
-      headers: forwardedClientHeaders(req, { Authorization: `Bearer ${bearerToken}` }),
+      headers: forwardedClientHeaders(req, {
+        Authorization: `Bearer ${bearerToken}`,
+      }),
       cache: "no-store",
     });
     if (!meRes.ok) {
-      const err = await meRes.json().catch(() => ({ detail: "Failed to verify activated session" }));
+      const err = await meRes
+        .json()
+        .catch(() => ({ detail: "Failed to verify activated session" }));
       return noStore(NextResponse.json(err, { status: meRes.status }));
     }
     const user = await meRes.json();
@@ -49,6 +57,11 @@ export async function POST(req: NextRequest) {
     store.set(QA_COOKIE_NAME, bearerToken, authCookieOptions(req, maxAge));
     return noStore(NextResponse.json({ user }, { status: 200 }));
   } catch {
-    return noStore(NextResponse.json({ detail: "Activation service unavailable" }, { status: 503 }));
+    return noStore(
+      NextResponse.json(
+        { detail: "Activation service unavailable" },
+        { status: 503 },
+      ),
+    );
   }
 }

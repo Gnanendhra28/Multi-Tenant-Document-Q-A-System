@@ -1,6 +1,12 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+} from "react";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { apiClient, setUnauthorizedHandler } from "./api-client";
@@ -75,7 +81,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [queryClient, router]);
 
   return (
-    <AuthContext.Provider value={{ user, loading, sessionExpired, setUser: applyUser, refreshSession, logout }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        loading,
+        sessionExpired,
+        setUser: applyUser,
+        refreshSession,
+        logout,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

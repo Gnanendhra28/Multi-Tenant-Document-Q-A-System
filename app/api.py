@@ -106,24 +106,26 @@ class RequestLimits:
                     if path in {"/v1/uploads", "/v1/jobs", "/documents/upload"}
                     else 12_100_000 if path == "/v1/documents" else 32_768
                 )
-                body = bytearray()
+                buf = bytearray()
                 while True:
                     msg = await receive()
                     if msg["type"] == "http.disconnect":
                         return
                     part = msg.get("body", b"")
-                    if len(body) + len(part) > limit:
+                    if len(buf) + len(part) > limit:
                         event("validate", outcome="oversize")
                         return await JSONResponse({"detail": "Request exceeds limit"}, 413)(
                             scope, receive, correlated)
-                    body.extend(part)
+                    buf.extend(part)
                     if not msg.get("more_body"):
                         break
+                cached_body: bytes | None = bytes(buf)
+
                 async def replay():
-                    nonlocal body
-                    if body is None:
+                    nonlocal cached_body
+                    if cached_body is None:
                         return await receive()
-                    data, body = bytes(body), None
+                    data, cached_body = cached_body, None
                     return {"type": "http.request", "body": data, "more_body": False}
                 return await self.app(scope, replay, correlated)
             return await self.app(scope, receive, correlated)

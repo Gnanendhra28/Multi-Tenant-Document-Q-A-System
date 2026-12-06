@@ -164,7 +164,9 @@ function DocumentsInner() {
       setDeleteTarget(null);
     } catch (err) {
       setDeleteError(
-        err instanceof ApiClientError ? err.detail : "Failed to delete document",
+        err instanceof ApiClientError
+          ? err.detail
+          : "Failed to delete document",
       );
     } finally {
       setDeleting(false);
@@ -185,7 +187,10 @@ function DocumentsInner() {
     });
   }, [docs, docFilter, typeFilter]);
 
-  const docTotalPages = Math.max(1, Math.ceil(filteredDocs.length / DEFAULT_PAGE_SIZE));
+  const docTotalPages = Math.max(
+    1,
+    Math.ceil(filteredDocs.length / DEFAULT_PAGE_SIZE),
+  );
   const safeDocPage = Math.min(docPage, docTotalPages);
   const pagedDocs = useMemo(
     () =>
@@ -587,9 +592,13 @@ function DocumentsInner() {
                     <TableHeader>
                       <TableRow className="hover:bg-transparent">
                         <TableHead className="w-[34%]">File</TableHead>
-                        <TableHead className="w-[38%]">Pipeline Stage</TableHead>
+                        <TableHead className="w-[38%]">
+                          Pipeline Stage
+                        </TableHead>
                         <TableHead className="w-[88px]">Attempts</TableHead>
-                        <TableHead className="w-[150px] text-right">Details</TableHead>
+                        <TableHead className="w-[150px] text-right">
+                          Details
+                        </TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>

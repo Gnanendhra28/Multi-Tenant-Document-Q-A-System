@@ -289,7 +289,7 @@ def evaluate_dataset(
         human_review_output.write_text("\n".join(json.dumps(r) for r in human_rows) + "\n")
 
     metric_keys = sorted(set().union(*rows))
-    summary = {key: round(mean(float(r[key]) for r in rows if key in r), 4) for key in metric_keys}
+    summary: dict[str, object] = {key: round(mean(float(r[key]) for r in rows if key in r), 4) for key in metric_keys}
     summary["cases"] = len(cases)
     summary["evaluation_track"] = evaluation_track
     summary["mode"] = mode

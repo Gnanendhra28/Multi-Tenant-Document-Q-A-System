@@ -25,12 +25,16 @@ export async function GET() {
         store.delete(QA_PLATFORM_COOKIE_NAME);
         return noStore(NextResponse.json({ owner: null }, { status: 200 }));
       }
-      const err = await res.json().catch(() => ({ detail: "Platform session check failed" }));
+      const err = await res
+        .json()
+        .catch(() => ({ detail: "Platform session check failed" }));
       return noStore(NextResponse.json(err, { status: res.status }));
     }
     const owner = await res.json();
     return noStore(NextResponse.json({ owner }));
   } catch {
-    return noStore(NextResponse.json({ detail: "Backend unavailable" }, { status: 503 }));
+    return noStore(
+      NextResponse.json({ detail: "Backend unavailable" }, { status: 503 }),
+    );
   }
 }

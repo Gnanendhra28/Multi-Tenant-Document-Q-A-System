@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import secrets
+import sqlite3
 import time
 from uuid import uuid4
 
@@ -211,7 +212,8 @@ def test_p1_concurrent_corpus_version_increments_and_rollback_safety(tmp_path, m
     def _worker_bump(_: int) -> int:
         with connect(db_path, tenant_id=t_alpha) as db:
             ver = bump_corpus_version(db, t_alpha)
-            db.commit()
+            if isinstance(db, sqlite3.Connection):
+                db.commit()
             return ver
 
     with ThreadPoolExecutor(max_workers=6) as pool:
@@ -338,7 +340,8 @@ def _run_p1_redis_outage_ttl_and_multi_instance(tmp_path, monkeypatch):
     with connect(db_path, tenant_id=t_alpha) as db:
         db.execute("DELETE FROM documents WHERE tenant_id=? AND id=?", (t_alpha, d1))
         bump_corpus_version(db, t_alpha)
-        db.commit()
+        if isinstance(db, sqlite3.Connection):
+            db.commit()
     invalidate_ask_cache(t_alpha)
 
     d2 = str(uuid4())
@@ -357,7 +360,7 @@ def _run_p1_redis_outage_ttl_and_multi_instance(tmp_path, monkeypatch):
 def test_p2_neighbors_never_evicts_top_k_results_across_k_and_methods(tmp_path, monkeypatch):
     monkeypatch.setenv("QA_LLM_PROVIDER", "mock")
     db_path, t_alpha, t_beta, _ = _seed_two_tenants(tmp_path, "p2_top3.db")
-    settings = Settings(chunk_size=110, overlap=0, context_budget=5000)
+    settings = Settings(chunk_size=110, overlap=0)
     enc = LocalEncoder(settings)
     idx = SQLiteIndex()
     ing = Ingestion(db_path, enc, settings, idx)
@@ -523,7 +526,7 @@ def test_p6a_compound_identifiers_rank_exact_matches_first(tmp_path):
 
 def test_p6b_multi_source_inline_citation_attribution_and_no_fabrication(tmp_path):
     db_path, t_alpha, _, _ = _seed_two_tenants(tmp_path, "p6b_cite.db")
-    settings = Settings(context_budget=4000)
+    settings = Settings()
     enc = LocalEncoder(settings)
     idx = SQLiteIndex()
     ing = Ingestion(db_path, enc, settings, idx)

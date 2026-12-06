@@ -46,7 +46,9 @@ export default function PlatformLoginPage() {
       await apiClient.platformLogin(values);
       router.replace("/platform");
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.detail : "Platform sign-in failed");
+      setError(
+        err instanceof ApiClientError ? err.detail : "Platform sign-in failed",
+      );
     }
   };
 
@@ -58,14 +60,22 @@ export default function PlatformLoginPage() {
             <Shield className="h-4 w-4" aria-hidden="true" />
           </div>
           <div>
-            <div className="text-[14px] font-semibold text-[var(--text-primary)]">Platform Control Plane</div>
-            <div className="text-[11px] text-[var(--text-muted)]">System Owner governance authentication</div>
+            <div className="text-[14px] font-semibold text-[var(--text-primary)]">
+              Platform Control Plane
+            </div>
+            <div className="text-[11px] text-[var(--text-muted)]">
+              System Owner governance authentication
+            </div>
           </div>
         </div>
 
         <div className="mb-5 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] p-3 text-[12px] text-[var(--text-secondary)]">
-          Sign in with the central <span className="font-medium text-[var(--text-primary)]">system_owner</span>{" "}
-          identity provisioned via CLI. Tenant workspace documents remain isolated from platform credentials.
+          Sign in with the central{" "}
+          <span className="font-medium text-[var(--text-primary)]">
+            system_owner
+          </span>{" "}
+          identity provisioned via CLI. Tenant workspace documents remain
+          isolated from platform credentials.
         </div>
 
         {error && (
@@ -74,7 +84,11 @@ export default function PlatformLoginPage() {
           </Alert>
         )}
 
-        <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4" noValidate>
+        <form
+          onSubmit={form.handleSubmit(onSubmit)}
+          className="space-y-4"
+          noValidate
+        >
           <div className="space-y-1.5">
             <Label htmlFor="platform_username">System Owner Username</Label>
             <Input
@@ -84,7 +98,9 @@ export default function PlatformLoginPage() {
               {...form.register("username")}
             />
             {form.formState.errors.username && (
-              <p className="text-[12px] text-[#f87171]">{form.formState.errors.username.message}</p>
+              <p className="text-[12px] text-[#f87171]">
+                {form.formState.errors.username.message}
+              </p>
             )}
           </div>
 
@@ -97,19 +113,30 @@ export default function PlatformLoginPage() {
               {...form.register("password")}
             />
             {form.formState.errors.password && (
-              <p className="text-[12px] text-[#f87171]">{form.formState.errors.password.message}</p>
+              <p className="text-[12px] text-[#f87171]">
+                {form.formState.errors.password.message}
+              </p>
             )}
           </div>
 
-          <Button type="submit" className="w-full" disabled={form.formState.isSubmitting}>
+          <Button
+            type="submit"
+            className="w-full"
+            disabled={form.formState.isSubmitting}
+          >
             <LockKeyhole className="h-3.5 w-3.5" aria-hidden="true" />
-            {form.formState.isSubmitting ? "Signing in…" : "Sign in to Platform"}
+            {form.formState.isSubmitting
+              ? "Signing in…"
+              : "Sign in to Platform"}
           </Button>
         </form>
 
         <div className="mt-5 border-t border-[var(--border-subtle)] pt-4 text-center text-[12px] text-[var(--text-muted)]">
           Company workspace user?{" "}
-          <Link href="/login" className="font-medium text-[var(--accent)] hover:underline">
+          <Link
+            href="/login"
+            className="font-medium text-[var(--accent)] hover:underline"
+          >
             Go to Tenant Sign in
           </Link>
         </div>

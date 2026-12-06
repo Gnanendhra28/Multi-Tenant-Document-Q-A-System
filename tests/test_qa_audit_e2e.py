@@ -61,8 +61,9 @@ def _pptx_bytes(slides: list[tuple[str, str]]) -> bytes:
     layout = prs.slide_layouts[1]
     for title, body in slides:
         slide = prs.slides.add_slide(layout)
+        assert slide.shapes.title is not None
         slide.shapes.title.text = title
-        slide.placeholders[1].text = body
+        slide.placeholders[1].text = body  # type: ignore[attr-defined]  # python-pptx stub BaseShape omits text property
     buf = BytesIO()
     prs.save(buf)
     return buf.getvalue()

@@ -73,3 +73,9 @@ files = [
     "app/pdf_worker.py",
     "app/pair_score.py",
 ]
+
+[tool.pyright]
+venvPath = "."
+venv = ".venv"
+include = ["app", "evaluation", "migrations", "scripts", "tests"]
+exclude = [".venv", "frontend", "data", "**/__pycache__"]

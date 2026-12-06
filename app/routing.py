@@ -12,6 +12,12 @@ from app.numerical import detect_numerical_operation
 
 TaskType = Literal["abstention", "numerical", "multi_doc_synthesis", "simple_factual"]
 RoutingPolicy = Literal["balanced", "cost_first", "latency_first", "quality_first"]
+_ROUTING_POLICIES: dict[str, RoutingPolicy] = {
+    "balanced": "balanced",
+    "cost_first": "cost_first",
+    "latency_first": "latency_first",
+    "quality_first": "quality_first",
+}
 
 
 @dataclass(frozen=True)
@@ -111,15 +117,13 @@ class ModelRouter:
         breaker: CircuitBreaker | None = None,
     ):
         self.catalog = catalog if catalog is not None else list(DEFAULT_MODELS)
-        self.policy = policy
+        self.policy: RoutingPolicy = policy
         self.tenant_overrides = tenant_overrides or {}
         self.breaker = breaker or DEFAULT_BREAKER
 
     @classmethod
     def from_environment(cls) -> "ModelRouter":
-        policy = os.getenv("QA_ROUTING_POLICY", "balanced").lower()
-        if policy not in ("balanced", "cost_first", "latency_first", "quality_first"):
-            policy = "balanced"
+        policy = _ROUTING_POLICIES.get(os.getenv("QA_ROUTING_POLICY", "balanced").lower(), "balanced")
         raw_catalog = os.getenv("QA_ROUTING_MODELS_JSON")
         catalog = None
         if raw_catalog:
@@ -158,7 +162,7 @@ class ModelRouter:
                         base_url=local_url,
                     )
                 )
-        return cls(catalog=catalog, policy=policy, tenant_overrides=overrides)  # type: ignore[arg-type]
+        return cls(catalog=catalog, policy=policy, tenant_overrides=overrides)
 
     def route(
         self,
@@ -169,7 +173,7 @@ class ModelRouter:
         allowed_providers: set[str] | None = None,
         policy: RoutingPolicy | None = None,
     ) -> RoutingDecision:
-        eff_policy = policy or self.policy
+        eff_policy: RoutingPolicy = policy if policy is not None else self.policy
         if task_type == "abstention":
             event("llm_route", task_type=task_type, policy=eff_policy, model="none", reason="abstention_short_circuit")
             return RoutingDecision(task_type=task_type, policy=eff_policy, selected=None, reason="abstention_short_circuit", abstain_recommended=True)

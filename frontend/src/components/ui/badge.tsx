@@ -7,13 +7,19 @@ const badgeVariants = cva(
   {
     variants: {
       variant: {
-        default: "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[#c7d0fe]",
-        secondary: "border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)]",
-        success: "border-[var(--success-border)] bg-[var(--success-soft)] text-[#4ade80]",
-        warning: "border-[var(--warning-border)] bg-[var(--warning-soft)] text-[#facc15]",
-        danger: "border-[var(--danger-border)] bg-[var(--danger-soft)] text-[#f87171]",
+        default:
+          "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[#c7d0fe]",
+        secondary:
+          "border-[var(--border-subtle)] bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)]",
+        success:
+          "border-[var(--success-border)] bg-[var(--success-soft)] text-[#4ade80]",
+        warning:
+          "border-[var(--warning-border)] bg-[var(--warning-soft)] text-[#facc15]",
+        danger:
+          "border-[var(--danger-border)] bg-[var(--danger-soft)] text-[#f87171]",
         info: "border-[var(--info-border)] bg-[var(--info-soft)] text-[#93c5fd]",
-        outline: "border-[var(--border-strong)] bg-transparent text-[var(--text-secondary)]",
+        outline:
+          "border-[var(--border-strong)] bg-transparent text-[var(--text-secondary)]",
       },
     },
     defaultVariants: {
@@ -22,8 +28,13 @@ const badgeVariants = cva(
   },
 );
 
-export interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement>, VariantProps<typeof badgeVariants> {}
+export interface BadgeProps
+  extends
+    React.HTMLAttributes<HTMLSpanElement>,
+    VariantProps<typeof badgeVariants> {}
 
 export function Badge({ className, variant, ...props }: BadgeProps) {
-  return <span className={cn(badgeVariants({ variant }), className)} {...props} />;
+  return (
+    <span className={cn(badgeVariants({ variant }), className)} {...props} />
+  );
 }

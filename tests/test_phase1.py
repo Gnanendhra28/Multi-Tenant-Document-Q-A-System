@@ -80,10 +80,10 @@ def test_database_enforces_ownership_and_rollback(tmp_path):
 def test_provisioning_cli(tmp_path):
     path = tmp_path / "nested" / "qa.db"
     command = [sys.executable, "-m", "app.cli", "create-tenant", "Acme"]
-    options = dict(env=os.environ | {"QA_DATABASE": str(path)}, capture_output=True, text=True)
-    key = subprocess.run(command, check=True, **options).stdout.strip()
+    env = os.environ | {"QA_DATABASE": str(path)}
+    key = subprocess.run(command, check=True, env=env, capture_output=True, text=True).stdout.strip()
     assert len(key) >= 40
-    duplicate = subprocess.run(command, **options)
+    duplicate = subprocess.run(command, env=env, capture_output=True, text=True)
     assert duplicate.returncode != 0 and not duplicate.stdout
     with connect(path) as db:
         assert db.execute("SELECT key_hash FROM tenants").fetchone()[0] == digest(key)

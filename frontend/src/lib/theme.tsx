@@ -16,7 +16,11 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     document.documentElement.style.colorScheme = "dark";
   }, []);
 
-  return <ThemeContext.Provider value={{ theme: "dark" }}>{children}</ThemeContext.Provider>;
+  return (
+    <ThemeContext.Provider value={{ theme: "dark" }}>
+      {children}
+    </ThemeContext.Provider>
+  );
 }
 
 export function useTheme() {

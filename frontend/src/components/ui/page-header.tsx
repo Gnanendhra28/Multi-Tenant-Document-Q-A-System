@@ -9,7 +9,13 @@ interface PageHeaderProps {
   className?: string;
 }
 
-export function PageHeader({ title, description, actions, eyebrow, className }: PageHeaderProps) {
+export function PageHeader({
+  title,
+  description,
+  actions,
+  eyebrow,
+  className,
+}: PageHeaderProps) {
   return (
     <div
       className={cn(
@@ -26,9 +32,17 @@ export function PageHeader({ title, description, actions, eyebrow, className }: 
         <h1 className="text-[22px] font-semibold leading-tight tracking-[-0.02em] text-[var(--text-primary)] sm:text-[24px]">
           {title}
         </h1>
-        {description && <p className="text-[13px] text-[var(--text-secondary)]">{description}</p>}
+        {description && (
+          <p className="text-[13px] text-[var(--text-secondary)]">
+            {description}
+          </p>
+        )}
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2 shrink-0">{actions}</div>}
+      {actions && (
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {actions}
+        </div>
+      )}
     </div>
   );
 }

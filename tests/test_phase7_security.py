@@ -183,7 +183,7 @@ def test_failure_injection_redis_db_worker_and_provider(tmp_path, monkeypatch):
     executor = ReliableLLMExecutor(breaker=breaker)
 
     class BrokenLLM(OpenAICompatibleProvider):
-        def generate(self, q, e):
+        def generate(self, question, evidence, *, strict: bool = False):
             raise LLMProviderError("simulated timeout", code="timeout", retryable=True)
 
     rag = RAGOrchestrator(Retrieval(path, LocalEncoder(s), s, SQLiteIndex()), BrokenLLM("gpt-4o-mini", "dummy"), executor=executor)

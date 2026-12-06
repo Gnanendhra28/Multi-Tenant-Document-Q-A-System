@@ -105,15 +105,15 @@ def test_platform_owner_boundary_provisioning_activation_and_isolation(tmp_path)
             assert me_p.status_code == 200 and me_p.json()["role"] == "system_owner"
 
             # System Owner token rejected across ALL tenant workspace APIs (401)
-            for method, path_url, kw in (
-                ("GET", "/v1/documents", {}),
-                ("POST", "/v1/search", {"json": {"query": "test"}}),
-                ("POST", "/v1/ask", {"json": {"question": "test"}}),
-                ("GET", "/v1/users", {}),
-                ("GET", "/v1/usage", {}),
-                ("GET", "/v1/system/health", {}),
+            for method, path_url, payload in (
+                ("GET", "/v1/documents", None),
+                ("POST", "/v1/search", {"query": "test"}),
+                ("POST", "/v1/ask", {"question": "test"}),
+                ("GET", "/v1/users", None),
+                ("GET", "/v1/usage", None),
+                ("GET", "/v1/system/health", None),
             ):
-                assert (await c.request(method, path_url, headers=hp, **kw)).status_code == 401
+                assert (await c.request(method, path_url, headers=hp, json=payload)).status_code == 401
 
             # Create Company + Initial Pending Company Admin atomically
             prov = await c.post("/v1/platform/tenants", headers=hp, json={"name": "NovaCorp", "admin_username": "nova.owner"})
@@ -144,15 +144,15 @@ def test_platform_owner_boundary_provisioning_activation_and_isolation(tmp_path)
             assert (await c.post("/v1/auth/activate-admin", json={"activation_token": act_token, "password": "AnotherPass2026!"})).status_code == 400
 
             # Tenant credentials rejected on ALL /v1/platform/* endpoints
-            for method, path_url, kw in (
-                ("GET", "/v1/platform/me", {}),
-                ("GET", "/v1/platform/tenants", {}),
-                ("POST", "/v1/platform/tenants", {"json": {"name": "X", "admin_username": "x"}}),
-                ("GET", "/v1/platform/health", {}),
-                ("GET", "/v1/platform/llm/health", {}),
-                ("GET", "/v1/platform/audit", {}),
+            for method, path_url, payload in (
+                ("GET", "/v1/platform/me", None),
+                ("GET", "/v1/platform/tenants", None),
+                ("POST", "/v1/platform/tenants", {"name": "X", "admin_username": "x"}),
+                ("GET", "/v1/platform/health", None),
+                ("GET", "/v1/platform/llm/health", None),
+                ("GET", "/v1/platform/audit", None),
             ):
-                assert (await c.request(method, path_url, headers=ha, **kw)).status_code == 401
+                assert (await c.request(method, path_url, headers=ha, json=payload)).status_code == 401
 
             # Company Admin uploads a private doc -> System Owner health/listing NEVER exposes content/titles
             up = await c.post(

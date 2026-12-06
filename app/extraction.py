@@ -365,7 +365,7 @@ class PdfText:
                 if count > self.max_chars:
                     raise PipelineError(413, "Extracted text exceeds limit", code="FILE_TOO_LARGE", stage="extraction")
                 pages.append(text)
-            metadata = reader.metadata or {}
+            metadata = dict(reader.metadata) if reader.metadata else {}
             return Source(pages, {k[1:].lower(): str(metadata[k])[:2048]
                                   for k in ("/Title", "/Author", "/Subject", "/Creator") if k in metadata})
         except PipelineError:

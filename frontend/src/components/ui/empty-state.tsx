@@ -9,7 +9,13 @@ interface EmptyStateProps {
   className?: string;
 }
 
-export function EmptyState({ icon, title, description, action, className }: EmptyStateProps) {
+export function EmptyState({
+  icon,
+  title,
+  description,
+  action,
+  className,
+}: EmptyStateProps) {
   return (
     <div
       className={cn(
@@ -22,9 +28,13 @@ export function EmptyState({ icon, title, description, action, className }: Empt
           {icon}
         </div>
       )}
-      <h3 className="text-[14px] font-medium text-[var(--text-primary)]">{title}</h3>
+      <h3 className="text-[14px] font-medium text-[var(--text-primary)]">
+        {title}
+      </h3>
       {description && (
-        <p className="mt-1 max-w-md text-[12px] leading-relaxed text-[var(--text-secondary)]">{description}</p>
+        <p className="mt-1 max-w-md text-[12px] leading-relaxed text-[var(--text-secondary)]">
+          {description}
+        </p>
       )}
       {action && <div className="mt-4">{action}</div>}
     </div>

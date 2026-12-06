@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import time
 import uuid
-from locust import HttpUser, between, task
+from locust import HttpUser, between, task  # type: ignore[import-not-found]  # Optional standalone Locust load-testing tool
 
 
 class TenantQAUser(HttpUser):

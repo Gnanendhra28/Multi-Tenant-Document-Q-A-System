@@ -30,12 +30,40 @@ export interface NavItem {
 }
 
 export const NAV_ITEMS: NavItem[] = [
-  { href: "/dashboard", label: "Overview", group: "WORKSPACE", icon: LayoutDashboard },
-  { href: "/documents", label: "Documents", group: "WORKSPACE", icon: FileText },
+  {
+    href: "/dashboard",
+    label: "Overview",
+    group: "WORKSPACE",
+    icon: LayoutDashboard,
+  },
+  {
+    href: "/documents",
+    label: "Documents",
+    group: "WORKSPACE",
+    icon: FileText,
+  },
   { href: "/ask", label: "Ask", group: "WORKSPACE", icon: MessageSquareText },
-  { href: "/users", label: "Users", group: "ADMINISTRATION", icon: Users, adminOnly: true },
-  { href: "/usage", label: "Usage", group: "ADMINISTRATION", icon: BarChart3, adminOnly: true },
-  { href: "/health", label: "System Health", group: "ADMINISTRATION", icon: Activity, adminOnly: true },
+  {
+    href: "/users",
+    label: "Users",
+    group: "ADMINISTRATION",
+    icon: Users,
+    adminOnly: true,
+  },
+  {
+    href: "/usage",
+    label: "Usage",
+    group: "ADMINISTRATION",
+    icon: BarChart3,
+    adminOnly: true,
+  },
+  {
+    href: "/health",
+    label: "System Health",
+    group: "ADMINISTRATION",
+    icon: Activity,
+    adminOnly: true,
+  },
 ];
 
 interface AppSidebarProps {
@@ -54,9 +82,15 @@ export function AppSidebar({
   onClose,
 }: AppSidebarProps) {
   const pathname = usePathname();
-  const visibleItems = NAV_ITEMS.filter((item) => !item.adminOnly || user?.role === "company_admin");
-  const workspaceItems = visibleItems.filter((item) => item.group === "WORKSPACE");
-  const adminItems = visibleItems.filter((item) => item.group === "ADMINISTRATION");
+  const visibleItems = NAV_ITEMS.filter(
+    (item) => !item.adminOnly || user?.role === "company_admin",
+  );
+  const workspaceItems = visibleItems.filter(
+    (item) => item.group === "WORKSPACE",
+  );
+  const adminItems = visibleItems.filter(
+    (item) => item.group === "ADMINISTRATION",
+  );
 
   return (
     <div className="flex h-full flex-col justify-between bg-[var(--bg-sidebar)] px-3 py-4 text-[var(--text-primary)]">
@@ -76,7 +110,9 @@ export function AppSidebar({
                 <div className="truncate text-[13px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
                   Document Intelligence
                 </div>
-                <div className="truncate text-[11px] text-[var(--text-muted)]">Enterprise RAG Console</div>
+                <div className="truncate text-[11px] text-[var(--text-muted)]">
+                  Enterprise RAG Console
+                </div>
               </div>
             </Link>
             {showCloseButton && onClose && (
@@ -97,7 +133,10 @@ export function AppSidebar({
               className="flex items-center justify-between gap-2 rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-2"
             >
               <div className="flex min-w-0 items-center gap-2">
-                <Building2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                <Building2
+                  className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+                  aria-hidden="true"
+                />
                 <span className="truncate text-[12px] font-medium text-[var(--text-primary)]">
                   {user.tenant_name || "Tenant"}
                 </span>
@@ -136,7 +175,9 @@ export function AppSidebar({
                       aria-hidden="true"
                       className={cn(
                         "h-4 w-4 shrink-0",
-                        active ? "text-[var(--accent)]" : "text-[var(--text-muted)]",
+                        active
+                          ? "text-[var(--accent)]"
+                          : "text-[var(--text-muted)]",
                       )}
                     />
                     <span className="truncate">{item.label}</span>
@@ -172,7 +213,9 @@ export function AppSidebar({
                         aria-hidden="true"
                         className={cn(
                           "h-4 w-4 shrink-0",
-                          active ? "text-[var(--accent)]" : "text-[var(--text-muted)]",
+                          active
+                            ? "text-[var(--accent)]"
+                            : "text-[var(--text-muted)]",
                         )}
                       />
                       <span className="truncate">{item.label}</span>
@@ -195,7 +238,13 @@ export function AppSidebar({
                 {user.username}
               </div>
               <div className="mt-0.5 flex items-center gap-1.5">
-                <Badge variant={user.role === "company_admin" ? "default" : "secondary"}>{user.role}</Badge>
+                <Badge
+                  variant={
+                    user.role === "company_admin" ? "default" : "secondary"
+                  }
+                >
+                  {user.role}
+                </Badge>
               </div>
             </div>
           </div>

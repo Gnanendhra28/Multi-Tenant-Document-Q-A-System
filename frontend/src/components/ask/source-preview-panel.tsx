@@ -44,7 +44,9 @@ export function SourcePreviewPanel({
   onNextCitation?: () => void;
   onClose: () => void;
 }) {
-  const [activePage, setActivePage] = React.useState<number>(citation.page_number || 1);
+  const [activePage, setActivePage] = React.useState<number>(
+    citation.page_number || 1,
+  );
 
   React.useEffect(() => {
     setActivePage(citation.page_number || 1);
@@ -52,11 +54,13 @@ export function SourcePreviewPanel({
 
   const detailQuery = useQuery({
     queryKey: ["document-detail", citation.document_id],
-    queryFn: ({ signal }) => apiClient.getDocument(citation.document_id, signal),
+    queryFn: ({ signal }) =>
+      apiClient.getDocument(citation.document_id, signal),
   });
   const metaQuery = useQuery({
     queryKey: ["document-meta", citation.document_id],
-    queryFn: ({ signal }) => apiClient.getDocumentMetadata(citation.document_id, signal),
+    queryFn: ({ signal }) =>
+      apiClient.getDocumentMetadata(citation.document_id, signal),
   });
 
   const pages = (detailQuery.data?.text || "").split("\f");
@@ -72,7 +76,10 @@ export function SourcePreviewPanel({
       <div className="flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-4">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <BookOpen className="h-4 w-4 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+            <BookOpen
+              className="h-4 w-4 shrink-0 text-[var(--accent)]"
+              aria-hidden="true"
+            />
             <h3 className="truncate text-[14px] font-semibold text-[var(--text-primary)]">
               {citation.document_title}
             </h3>
@@ -82,7 +89,13 @@ export function SourcePreviewPanel({
             <span className="font-mono">{citation.chunk_id.slice(0, 8)}</span>
           </p>
         </div>
-        <Button type="button" variant="ghost" size="icon" onClick={onClose} aria-label="Close source preview">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          onClick={onClose}
+          aria-label="Close source preview"
+        >
           <X className="h-4 w-4" />
         </Button>
       </div>
@@ -122,9 +135,15 @@ export function SourcePreviewPanel({
 
         {metaQuery.data && (
           <div className="flex flex-wrap gap-1.5">
-            <Badge variant="secondary">{metaQuery.data.media_type || "document"}</Badge>
-            <Badge variant="secondary">{formatBytes(metaQuery.data.byte_count)}</Badge>
-            <Badge variant="secondary">{metaQuery.data.page_count ?? totalPages} page(s)</Badge>
+            <Badge variant="secondary">
+              {metaQuery.data.media_type || "document"}
+            </Badge>
+            <Badge variant="secondary">
+              {formatBytes(metaQuery.data.byte_count)}
+            </Badge>
+            <Badge variant="secondary">
+              {metaQuery.data.page_count ?? totalPages} page(s)
+            </Badge>
             {Object.entries(metaQuery.data.metadata || {}).map(([k, v]) => (
               <Badge key={k} variant="outline">
                 {k}: {v}
@@ -166,7 +185,10 @@ export function SourcePreviewPanel({
         {detailQuery.isLoading ? (
           <LoadingSkeleton rows={6} />
         ) : detailQuery.error ? (
-          <ErrorState message="Unable to load source document." onRetry={() => detailQuery.refetch()} />
+          <ErrorState
+            message="Unable to load source document."
+            onRetry={() => detailQuery.refetch()}
+          />
         ) : (
           <div className="max-h-[460px] overflow-y-auto whitespace-pre-wrap rounded-[8px] border border-[var(--border-subtle)] bg-[var(--bg-app)] p-4 text-[13px] leading-relaxed text-[var(--text-primary)]">
             <HighlightedText text={currentText} excerpt={citation.excerpt} />

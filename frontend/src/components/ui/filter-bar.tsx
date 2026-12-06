@@ -46,7 +46,9 @@ export function FilterBar<T extends string>({
           >
             <span>{opt.label}</span>
             {typeof opt.count === "number" && (
-              <span className="tabular-nums text-[11px] text-[var(--text-muted)]">{opt.count}</span>
+              <span className="tabular-nums text-[11px] text-[var(--text-muted)]">
+                {opt.count}
+              </span>
             )}
           </button>
         );
