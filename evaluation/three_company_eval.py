@@ -2,11 +2,16 @@
 from __future__ import annotations
 
 import json
+import os
+from io import BytesIO
 from pathlib import Path
 from statistics import mean
 from tempfile import TemporaryDirectory
 from time import perf_counter
 from uuid import uuid4
+
+from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from app.answering import MockLLMProvider, RAGOrchestrator
 from app.db import connect, create_tenant, migrate
@@ -21,7 +26,114 @@ from app.usage_accounting import estimate_tokens
 from evaluation.framework import ndcg_at_k
 from evaluation.run import metrics as retrieval_metrics
 
-DEMO_PACK_ROOT = Path("/Users/gnanendhrajoy/Downloads/Expanded_Three_Company_Demo_Document_Pack")
+def _resolve_demo_pack_root() -> Path | None:
+    """Resolve external three-company demo pack path if explicitly set or present locally."""
+    override = os.environ.get("QA_DEMO_PACK_ROOT", "").strip()
+    if override:
+        candidate = Path(override)
+        return candidate if candidate.exists() else None
+    local_default = Path.home() / "Downloads" / "Expanded_Three_Company_Demo_Document_Pack"
+    return local_default if local_default.exists() else None
+
+
+def _build_pdf_bytes(title: str, lines: list[str]) -> bytes:
+    """Generate a readable multi-line PDF document in memory via pypdf."""
+    writer = PdfWriter()
+    writer.add_metadata({"/Title": title, "/Author": "QA Benchmark", "/Creator": "three_company_eval"})
+    page = writer.add_blank_page(612, 792)
+    font = DictionaryObject({
+        NameObject("/Type"): NameObject("/Font"),
+        NameObject("/Subtype"): NameObject("/Type1"),
+        NameObject("/BaseFont"): NameObject("/Helvetica"),
+    })
+    page[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): DictionaryObject({NameObject("/F"): font})})
+    ops = ["BT /F 11 Tf 14 TL 36 740 Td"]
+    for idx, line in enumerate(lines):
+        escaped = line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+        prefix = "" if idx == 0 else "T* "
+        ops.append(f"{prefix}({escaped}) Tj")
+    ops.append("ET")
+    stream = DecodedStreamObject()
+    stream.set_data("\n".join(ops).encode("latin-1", errors="ignore"))
+    page[NameObject("/Contents")] = writer._add_object(stream)
+    buf = BytesIO()
+    writer.write(buf)
+    return buf.getvalue()
+
+
+_SYNTHETIC_DOCS: dict[str, dict[str, bytes]] = {
+    "Northstar Analytics": {
+        "Northstar_Analytics_Company_Operations_Handbook.pdf": _build_pdf_bytes(
+            "Northstar Analytics Company Operations Handbook",
+            [
+                "Northstar Analytics Company Operations Handbook",
+                "Reader / Viewer role responsibilities: a reader or viewer can search and ask questions only and cannot upload documents.",
+                "Member responsibilities: a member can upload, search, and ask questions within the workspace.",
+                "Company Admin responsibilities: a Company Admin manages company users and documents.",
+            ],
+        ),
+        "Northstar_Analytics_Detailed_Operating_Procedures.txt": (
+            "Northstar Analytics Detailed Operating Procedures\n"
+            "Reader / Viewer role responsibilities: a reader can search and ask questions, and cannot upload documents.\n"
+            "Member responsibilities: members upload, search, and verify operational documents.\n"
+            "Company Admin responsibilities: Company Admin manages company users and documents.\n"
+            "Pipeline refresh runbook: When pipeline refresh fails, verify the upstream source connection, source credentials, and re-run ingestion.\n"
+        ).encode("utf-8"),
+        "Northstar_Analytics_Detailed_Operational_Records.csv": (
+            "record_id,metric,value,unit,quality_status,owner\n"
+            "NA-0001,Net Revenue,516956,USD,Needs Review,Finance Ops\n"
+            "NA-0002,Gross Margin,72.4,percent,Verified,FP&A\n"
+        ).encode("utf-8"),
+    },
+    "GreenCart Logistics": {
+        "GreenCart_Logistics_Company_Operations_Handbook.pdf": _build_pdf_bytes(
+            "GreenCart Logistics Company Operations Handbook",
+            [
+                "GreenCart Logistics Company Operations Handbook",
+                "Reader responsibilities: a reader can search and ask questions and cannot upload documents.",
+                "Company Admin responsibilities: Company Admin handles company users and document governance.",
+                "Member responsibilities: members can upload, search, and ask questions.",
+            ],
+        ),
+        "GreenCart_Logistics_Detailed_Operating_Procedures.txt": (
+            "GreenCart Logistics Detailed Operating Procedures\n"
+            "Reader responsibilities: a reader can search and ask questions only and cannot upload documents.\n"
+            "Company Admin handles company users and tenant access controls.\n"
+        ).encode("utf-8"),
+        "GreenCart_Logistics_Detailed_Operational_Records.csv": (
+            "shipment_id,hub,exception_code,carrier,status\n"
+            "GC-1002,Vijayawada Hub,VEHICLE_DELAY,Carrier 2,Investigating\n"
+            "GC-1003,Hyderabad Hub,NONE,Carrier 1,Delivered\n"
+        ).encode("utf-8"),
+    },
+    "Meridian HealthTech": {
+        "Meridian_HealthTech_Company_Operations_Handbook.pdf": _build_pdf_bytes(
+            "Meridian HealthTech Company Operations Handbook",
+            [
+                "Meridian HealthTech Company Operations Handbook",
+                "Reader responsibilities: a reader can search and ask questions and cannot upload documents.",
+                "Member responsibilities: members can upload, search, and ask questions.",
+                "Company Admin responsibilities: manages company users and documents.",
+            ],
+        ),
+        "Meridian_HealthTech_Detailed_Operating_Procedures.txt": (
+            "Meridian HealthTech Detailed Operating Procedures\n"
+            "Reader responsibilities: a reader cannot upload documents and can only search and ask questions.\n"
+            "Member responsibilities: a member can upload, search, and query tenant documentation.\n"
+        ).encode("utf-8"),
+        "Meridian_HealthTech_Detailed_Operational_Records.csv": (
+            "case_id,queue,priority,assigned_team,status\n"
+            "MH-2003,Hospital Records,High,Records Team,Open\n"
+            "MH-2004,Billing Audit,Medium,Revenue Team,Closed\n"
+        ).encode("utf-8"),
+    },
+}
+
+
+def _load_company_file_bytes(pack_root: Path | None, company: str, spec_dir: str, fname: str) -> bytes:
+    if pack_root is not None:
+        return (pack_root / spec_dir / fname).read_bytes()
+    return _SYNTHETIC_DOCS[company][fname]
 
 EVAL_TENANTS: dict[str, dict] = {
     "Northstar Analytics": {
@@ -79,8 +191,7 @@ EVAL_TENANTS: dict[str, dict] = {
 
 
 def run_three_company_evaluation() -> dict:
-    if not DEMO_PACK_ROOT.exists():
-        raise FileNotFoundError(f"Demo pack missing: {DEMO_PACK_ROOT}")
+    pack_root = _resolve_demo_pack_root()
 
     with TemporaryDirectory() as tmp:
         db_path = Path(tmp) / "three_company_eval.db"
@@ -101,7 +212,7 @@ def run_three_company_evaluation() -> dict:
                 tid = db.execute("SELECT id FROM tenants WHERE name=?", (company,)).fetchone()[0]
             tenant_ids[company] = tid
             for fname, mime in spec["files"]:
-                raw = (DEMO_PACK_ROOT / spec["dir"] / fname).read_bytes()
+                raw = _load_company_file_bytes(pack_root, company, spec["dir"], fname)
                 submit(db_path, tid, fname, mime, raw)
                 submitted += 1
 
