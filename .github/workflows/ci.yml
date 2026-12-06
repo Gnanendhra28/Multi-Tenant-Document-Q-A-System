@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install PostgreSQL server binaries and Redis CLI
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql redis-tools
+          PG_BIN_DIR="$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -n 1)"
+          echo "$PG_BIN_DIR" >> "$GITHUB_PATH"
+      - name: Install locked Python dependencies and static analysis tools
+        run: |
+          python -m pip install -r requirements-dev.lock
+          python -m pip install --no-deps -e .
+          python -m pip install ruff mypy
+      - name: Static analysis and migration head check
+        run: |
+          ruff check app/ evaluation/ tests/
+          mypy
+          alembic heads
+      - name: Deterministic backend, PostgreSQL RLS, migration, and Redis integration suite
+        env:
+          QA_ENV: test
+          QA_LLM_PROVIDER: mock
+          QA_TEST_REDIS_URL: redis://127.0.0.1:6379/0
+        run: |
+          redis-cli -h 127.0.0.1 -p 6379 ping
+          pytest -rs -q
+          pytest tests/test_postgres_security.py -v
+          pytest tests/test_remediation.py -v
+      - name: Reproducible offline evaluations
+        run: |
+          python -m evaluation.typo_eval
+          python -m evaluation.three_company_eval
+          python -m evaluation.phase6_eval --tracks mock
+          python -m evaluation.run --k 3
+          python -m evaluation.quality dense bm25 hybrid transform neighbors
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: |
+          npm ci
+          npm run lint
+          npm run typecheck
+          npm test
+          npm run build

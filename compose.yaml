@@ -1,0 +1,118 @@
+x-app: &app
+  build: .
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  environment:
+    QA_ENV: ${QA_ENV:-development}
+    QA_DATABASE_URL: postgresql+psycopg://${QA_DB_USER:-qa_app}:${QA_DB_PASSWORD:?set a URL-safe runtime database password}@db/qa
+    QA_DB_USER: ${QA_DB_USER:-qa_app}
+    QA_REDIS_URL: redis://redis:6379/0
+    QA_LLM_PROVIDER: ${QA_LLM_PROVIDER:-mock}
+    QA_LLM_MODEL: ${QA_LLM_MODEL:-}
+    QA_LLM_BASE_URL: ${QA_LLM_BASE_URL:-}
+    OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    QA_RATE_LIMIT: ${QA_RATE_LIMIT:-600}
+    QA_CACHE_TTL: ${QA_CACHE_TTL:-60}
+    QA_CORS_ORIGINS: ${QA_CORS_ORIGINS:-}
+    QA_CONTEXT_TOKENS: ${QA_CONTEXT_TOKENS:-3000}
+    QA_CONTEXTUAL_RETRIEVAL: ${QA_CONTEXTUAL_RETRIEVAL:-1}
+    QA_CONFIDENCE_THRESHOLD: ${QA_CONFIDENCE_THRESHOLD:-0.0}
+    QA_WORKER_POLL_SECONDS: ${QA_WORKER_POLL_SECONDS:-0.2}
+    QA_LLM_TIMEOUT: ${QA_LLM_TIMEOUT:-20}
+    QA_LLM_LOCAL_TIMEOUT: ${QA_LLM_LOCAL_TIMEOUT:-120}
+    QA_LLM_RETRIES: ${QA_LLM_RETRIES:-2}
+    QA_LLM_REPAIR_RETRIES: ${QA_LLM_REPAIR_RETRIES:-}
+    QA_LLM_TEMPERATURE: ${QA_LLM_TEMPERATURE:-0}
+    QA_LLM_MAX_OUTPUT_TOKENS: ${QA_LLM_MAX_OUTPUT_TOKENS:-500}
+    QA_TRUSTED_HOSTS: ${QA_TRUSTED_HOSTS:-localhost,127.0.0.1,api}
+    QA_TRACE_CONSOLE: ${QA_TRACE_CONSOLE:-0}
+    QA_ROUTING_ENABLED: ${QA_ROUTING_ENABLED:-0}
+    QA_ASK_CACHE: ${QA_ASK_CACHE:-0}
+  depends_on:
+    db: {condition: service_healthy}
+    redis: {condition: service_healthy}
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: qa
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
+      POSTGRES_DB: qa
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD","pg_isready","-U","qa"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  redis:
+    image: redis:7-alpine
+    user: redis
+    command: ["redis-server","--save","","--appendonly","no","--maxmemory","128mb","--maxmemory-policy","allkeys-lru"]
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD","redis-cli","ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  migrate:
+    build: .
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      QA_DATABASE_URL: postgresql+psycopg://qa:${POSTGRES_PASSWORD:?set a URL-safe database password}@db/qa
+      QA_DB_USER: ${QA_DB_USER:-qa_app}
+      QA_DB_PASSWORD: ${QA_DB_PASSWORD:?set a URL-safe runtime database password}
+    depends_on:
+      db: {condition: service_healthy}
+    command: ["sh","-c","alembic upgrade head && python -m app.cli ensure-runtime-role"]
+  api:
+    <<: *app
+    mem_limit: 512m
+    cpus: "1.0"
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    ports: ["127.0.0.1:8000:8000"]
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request;urllib.request.urlopen('http://localhost:8000/health',timeout=3)"]
+      interval: 10s
+      timeout: 4s
+      retries: 6
+  worker:
+    <<: *app
+    mem_limit: 512m
+    cpus: "1.0"
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    command: ["python","-m","app.jobs"]
+    restart: unless-stopped
+  frontend:
+    build: ./frontend
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 512m
+    cpus: "1.0"
+    environment:
+      QA_API_URL: http://api:8000
+      QA_COOKIE_SECURE: ${QA_COOKIE_SECURE:-0}
+      QA_ENV: ${QA_ENV:-development}
+    depends_on:
+      api: {condition: service_healthy}
+    ports: ["127.0.0.1:3000:3000"]
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:3000/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 4s
+      retries: 6
+volumes:
+  pgdata:

@@ -1,0 +1,26 @@
+{
+  "documents": {
+    "annual-leave": "Annual vacation allowance is twenty days. Staff request holiday dates in the portal.",
+    "payroll": "Monthly salary is processed on the last Friday. Bank details are updated by payroll.",
+    "travel": "Business travel expenses require receipts. Submit claims using form TRV42.",
+    "equipment": "New hires collect a laptop from the service desk. Return the device at offboarding.",
+    "remote": "Remote work requires manager approval. Staff can work from home twice weekly.",
+    "training": "Professional training expenses are reimbursed after course completion. Use form LRN81.",
+    "parental": "Parental leave provides sixteen weeks after the birth of a child.",
+    "support": "The service desk handles account resets. Contact support with the ticket reference."
+  },
+  "queries": [
+    ["Which form is TRV42?", ["travel"]],
+    ["LRN81 course completion", ["training"]],
+    ["remuneration", ["payroll"]],
+    ["computer", ["equipment"]],
+    ["telework approval", ["remote"]],
+    ["time off after birth", ["parental"]],
+    ["service desk", ["equipment", "support"]],
+    ["expenses", ["travel", "training"]],
+    ["vacation", ["annual-leave"]],
+    ["bank details", ["payroll"]],
+    ["account resets", ["support"]],
+    ["leave", ["annual-leave", "parental"]]
+  ]
+}
