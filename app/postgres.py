@@ -1,8 +1,9 @@
-"""Adapt parameterized repository queries to pooled PostgreSQL sessions with transaction-local RLS context."""
+"""Adapt SQLAlchemy 2.x pooled PostgreSQL sessions with transaction-local RLS context."""
 from contextlib import contextmanager
 from functools import lru_cache
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session as SASession
 
 from app.events import timer
 
@@ -42,8 +43,11 @@ def engine(url):
 
 
 class Session:
-    def __init__(self, connection):
-        self.connection = connection
+    """Database session adapter backed by SQLAlchemy 2.x transaction & connection pooling."""
+
+    def __init__(self, orm_session: SASession, driver_connection):
+        self.orm = orm_session
+        self.connection = driver_connection
 
     def cursor(self):
         return self.connection.cursor(row_factory=records)
@@ -66,22 +70,23 @@ def transaction(
     platform_actor_id: str | None = None,
     isolation_level: str | None = None,
 ):
-    pooled = engine(url).raw_connection()
-    try:
-        driver_conn = pooled.driver_connection
-        if driver_conn is None:
-            raise RuntimeError("PostgreSQL pool connection has no active driver connection")
-        with driver_conn.transaction():
+    with SASession(bind=engine(url), expire_on_commit=False) as orm_session:
+        with orm_session.begin():
             if isolation_level == "REPEATABLE READ":
-                driver_conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+                orm_session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
             # Always set or explicitly clear transaction-local tenant & platform contexts to prevent pool leakage.
-            driver_conn.execute(
-                "SELECT set_config('app.tenant_id', %s, true), set_config('app.platform_actor_id', %s, true)",
-                (
-                    str(tenant_id) if tenant_id is not None else "",
-                    str(platform_actor_id) if platform_actor_id is not None else "",
+            orm_session.execute(
+                text(
+                    "SELECT set_config('app.tenant_id', :tid, true), "
+                    "set_config('app.platform_actor_id', :pid, true)"
                 ),
+                {
+                    "tid": str(tenant_id) if tenant_id is not None else "",
+                    "pid": str(platform_actor_id) if platform_actor_id is not None else "",
+                },
             )
-            yield Session(driver_conn)
-    finally:
-        pooled.close()
+            sa_conn = orm_session.connection()
+            driver_conn = getattr(sa_conn.connection, "driver_connection", None)
+            if driver_conn is None:
+                raise RuntimeError("PostgreSQL pool connection has no active driver connection")
+            yield Session(orm_session, driver_conn)

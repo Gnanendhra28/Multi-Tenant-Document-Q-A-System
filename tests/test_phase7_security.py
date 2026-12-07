@@ -1,49 +1,48 @@
 import asyncio
 import json
 import os
-import sqlite3
 from uuid import uuid4
 
 import httpx
+import psycopg
 import pytest
 from redis import ConnectionError as RedisConnectionError
 
 from app.answering import MockLLMProvider, OpenAICompatibleProvider, RAGOrchestrator
 from app.db import connect, create_tenant, migrate
-from app.embeddings import LocalEncoder
+from app.embeddings import OllamaEncoder
 from app.ingestion import Ingestion
 from app.jobs import process_one, submit
 from app.llm_reliability import CircuitBreaker, LLMProviderError, ReliableLLMExecutor
 from app.main import create_app
 from app.refinement import Refinement
-from app.retrieval import Retrieval, SQLiteIndex
+from app.retrieval import PgVectorIndex, Retrieval
 from app.settings import Settings
 from app.usage_accounting import AskCache
 from evaluation.phase7_load import build_pdf
 
 
-def _setup(tmp_path):
+def _setup(pg_db):
     import secrets
     import time
     from app.db import digest
-    path = tmp_path / "phase7.db"
-    migrate(path)
+    migrate(pg_db.migrator_url)
     keys, tenants = [], []
     for n in ("TenantOne", "TenantTwo"):
-        create_tenant(path, n)
+        create_tenant(pg_db.migrator_url, n)
         tok = secrets.token_urlsafe(32)
         uid = str(uuid4())
-        with connect(path) as db:
+        with connect(pg_db.migrator_url) as db:
             tid = db.execute("SELECT id FROM tenants WHERE name=?", (n,)).fetchone()[0]
             db.execute("INSERT INTO accounts(id, tenant_id, username, password_hash, role, status) VALUES (?, ?, 'owner', 'h', 'company_admin', 'active')", (uid, tid))
             db.execute("INSERT INTO sessions(digest, tenant_id, account_id, expires) VALUES (?, ?, ?, ?)", (digest(tok), tid, uid, int(time.time()) + 3600))
             tenants.append(tid)
             keys.append(tok)
-    return path, keys, tenants
+    return pg_db.url, keys, tenants
 
 
-def test_owasp_api_and_llm_security_adversarial(tmp_path, monkeypatch, caplog):
-    path, keys, tenants = _setup(tmp_path)
+def test_owasp_api_and_llm_security_adversarial(pg_db, monkeypatch, caplog):
+    path, keys, tenants = _setup(pg_db)
     monkeypatch.setenv("QA_LLM_PROVIDER", "mock")
     caplog.set_level("INFO", logger="uvicorn.error.phase2")
     api = create_app(path, settings=Settings(max_bytes=8192))
@@ -126,8 +125,8 @@ def test_owasp_api_and_llm_security_adversarial(tmp_path, monkeypatch, caplog):
     asyncio.run(exercise())
 
 
-def test_failure_injection_redis_db_worker_and_provider(tmp_path, monkeypatch):
-    path, keys, tenants = _setup(tmp_path)
+def test_failure_injection_redis_db_worker_and_provider(pg_db, monkeypatch):
+    path, keys, tenants = _setup(pg_db)
     api = create_app(path)
 
     # 1. Redis failure injection -> /health and rate-limited endpoints fail closed with 503
@@ -156,25 +155,25 @@ def test_failure_injection_redis_db_worker_and_provider(tmp_path, monkeypatch):
 
     # 2. Worker crash recovery & retry exhaustion (no stuck jobs, no lost committed jobs)
     s = Settings()
-    ing = Ingestion(path, LocalEncoder(s), s, SQLiteIndex())
+    ing = Ingestion(path, OllamaEncoder(s), s, PgVectorIndex(s.dimension))
     job_ok = submit(path, tenants[0], "crash.txt", "text/plain", b"Crash recovery leave is 18 days.")
-    with connect(path) as db:
+    with connect(path, tenant_id=tenants[0]) as db:
         # Simulate worker crashed mid-processing with expired lease
         db.execute("UPDATE jobs SET status='processing', attempts=1, lease=0 WHERE id=?", (job_ok["id"],))
     assert process_one(path, ing)
-    with connect(path) as db:
+    with connect(path, tenant_id=tenants[0]) as db:
         row = db.execute("SELECT status, payload, document_id FROM jobs WHERE id=?", (job_ok["id"],)).fetchone()
         assert row["status"] == "completed" and row["payload"] is None and row["document_id"] is not None
 
     # 3. DB transaction failure during ingestion leaves zero partial rows
-    class FailingIndex(SQLiteIndex):
+    class FailingIndex(PgVectorIndex):
         def write(self, db, tenant, doc, passages, vectors):
             super().write(db, tenant, doc, passages, vectors)
-            raise sqlite3.OperationalError("simulated disk error")
+            raise psycopg.OperationalError("simulated disk error")
 
-    with pytest.raises(sqlite3.OperationalError):
-        Ingestion(path, LocalEncoder(s), s, FailingIndex()).upload(tenants[1], "fail.txt", "text/plain", b"Should rollback completely.")
-    with connect(path) as db:
+    with pytest.raises(psycopg.OperationalError):
+        Ingestion(path, OllamaEncoder(s), s, FailingIndex(s.dimension)).upload(tenants[1], "fail.txt", "text/plain", b"Should rollback completely.")
+    with connect(path, tenant_id=tenants[1]) as db:
         assert db.execute("SELECT count(*) FROM documents WHERE tenant_id=?", (tenants[1],)).fetchone()[0] == 0
         assert db.execute("SELECT count(*) FROM passages WHERE tenant_id=?", (tenants[1],)).fetchone()[0] == 0
 
@@ -186,7 +185,7 @@ def test_failure_injection_redis_db_worker_and_provider(tmp_path, monkeypatch):
         def generate(self, question, evidence, *, strict: bool = False):
             raise LLMProviderError("simulated timeout", code="timeout", retryable=True)
 
-    rag = RAGOrchestrator(Retrieval(path, LocalEncoder(s), s, SQLiteIndex()), BrokenLLM("gpt-4o-mini", "dummy"), executor=executor)
+    rag = RAGOrchestrator(Retrieval(path, OllamaEncoder(s), s, PgVectorIndex(s.dimension)), BrokenLLM("gpt-4o-mini", "dummy"), executor=executor)
     with pytest.raises(LLMProviderError) as exc1:
         rag.ask(tenants[0], "How many crash recovery leave days?")
     assert exc1.value.code == "timeout"
@@ -195,11 +194,11 @@ def test_failure_injection_redis_db_worker_and_provider(tmp_path, monkeypatch):
     assert exc2.value.code == "circuit_open"
 
 
-def test_real_or_mocked_provider_validation_harness(tmp_path, monkeypatch):
+def test_real_or_mocked_provider_validation_harness(pg_db, monkeypatch):
     """Runs controlled live validation only when credentials are configured; otherwise validates mocked OpenAI transport."""
-    path, _, (tenant, _) = _setup(tmp_path)
+    path, _, (tenant, _) = _setup(pg_db)
     s = Settings()
-    enc, idx = LocalEncoder(s), SQLiteIndex()
+    enc, idx = OllamaEncoder(s), PgVectorIndex(s.dimension)
     ing = Ingestion(path, enc, s, idx)
     ing.upload(tenant, "ledger.txt", "text/plain", b"Annual training budget is 1200 dollars. Recorded training expenditure is 450 dollars.")
     ret = Retrieval(path, enc, s, idx)
@@ -218,7 +217,11 @@ def test_real_or_mocked_provider_validation_harness(tmp_path, monkeypatch):
         assert len(res.citations) >= 1
     else:
         # Mocked OpenAI-compatible validation (zero paid calls)
+        real_post = httpx.post
+
         def fake_post(url, **kwargs):
+            if str(url).endswith("/api/embed"):
+                return real_post(url, **kwargs)
             user_payload = json.loads(kwargs["json"]["messages"][1]["content"])
             cid = user_payload["evidence"][0]["chunk_id"]
             content = json.dumps({

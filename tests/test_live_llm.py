@@ -66,9 +66,10 @@ def test_live_ollama_provider_smoke_and_circuit_breaker(monkeypatch):
 
 @pytest.mark.live_llm
 @pytest.mark.skipif(not LIVE_ENABLED, reason="Live LLM tests skipped unless QA_RUN_LIVE_LLM=1")
-def test_live_ollama_e2e_demo_rag_isolation_abstention_and_numerical(tmp_path: Path, monkeypatch):
+def test_live_ollama_e2e_demo_rag_isolation_abstention_and_numerical(pg_db, tmp_path: Path, monkeypatch):
     base_url = os.getenv("QA_LLM_BASE_URL", "http://127.0.0.1:11434/v1")
     model = os.getenv("QA_LLM_MODEL", "qwen2.5:3b")
+    monkeypatch.setenv("QA_OLLAMA_URL", os.getenv("QA_OLLAMA_URL", "http://127.0.0.1:11434"))
     monkeypatch.setenv("QA_LLM_PROVIDER", "local")
     monkeypatch.setenv("QA_LLM_BASE_URL", base_url)
     monkeypatch.setenv("QA_LLM_MODEL", model)
@@ -76,10 +77,9 @@ def test_live_ollama_e2e_demo_rag_isolation_abstention_and_numerical(tmp_path: P
     monkeypatch.setenv("QA_LLM_RETRIES", "1")
     monkeypatch.setenv("QA_LLM_REPAIR_RETRIES", "1")
 
-    demo = seed_demo(tmp_path / "live_demo")
-    db_path = Path(demo["database"])
+    demo = seed_demo(tmp_path / "live_demo", database_url=pg_db.migrator_url, runtime_url=pg_db.url)
     pdf_bytes = Path(demo["upload_pdf_path"]).read_bytes()
-    api = create_app(db_path)
+    api = create_app(pg_db.url)
 
     async def exercise():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url="http://test") as client:
@@ -158,8 +158,155 @@ def test_live_ollama_e2e_demo_rag_isolation_abstention_and_numerical(tmp_path: P
             assert "20" not in beta_ask_acme["answer"]
 
     asyncio.run(exercise())
-    with connect(db_path) as db:
+    with connect(pg_db.migrator_url) as db:
         acme_id = db.execute("SELECT id FROM tenants WHERE name='AcmeDemo'").fetchone()[0]
-    summary = usage_summary(db_path, acme_id)
+    summary = usage_summary(pg_db.url, acme_id)
     assert summary["total_requests"] >= 2
     assert any(m["provider"] == "local" and m["model"] == model for m in summary["by_model"])
+
+
+@pytest.mark.live_llm
+@pytest.mark.skipif(not LIVE_ENABLED, reason="Live LLM tests skipped unless QA_RUN_LIVE_LLM=1")
+def test_live_ollama_nomic_embed_retrieval_migration_and_rag(pg_db, monkeypatch):
+    import math
+    from sqlalchemy import select
+    from app.answering import RAGOrchestrator
+    from app.embeddings import OllamaEncoder, embed_batches, verify_embedding_dimension
+    from app.extraction import PipelineError
+    from app.ingestion import Ingestion
+    from app.models import Passage
+    from app.retrieval import PgVectorIndex, Retrieval
+    from app.settings import Settings
+
+    ollama_url = os.getenv("QA_OLLAMA_URL", "http://127.0.0.1:11434")
+    llm_base_url = os.getenv("QA_LLM_BASE_URL", "http://127.0.0.1:11434/v1")
+    llm_model = os.getenv("QA_LLM_MODEL", "qwen2.5:3b")
+
+    tags_resp = httpx.get(f"{ollama_url.rstrip('/')}/api/tags", timeout=5.0)
+    assert tags_resp.status_code == 200
+    installed_names = [m.get("name", "") for m in tags_resp.json().get("models", [])]
+    assert any(name.startswith("nomic-embed-text") for name in installed_names), (
+        f"Expected nomic-embed-text in {installed_names}"
+    )
+
+    monkeypatch.setenv("QA_LLM_PROVIDER", "local")
+    monkeypatch.setenv("QA_LLM_BASE_URL", llm_base_url)
+    monkeypatch.setenv("QA_LLM_MODEL", llm_model)
+    monkeypatch.setenv("QA_LLM_LOCAL_TIMEOUT", os.getenv("QA_LLM_LOCAL_TIMEOUT", "120"))
+    monkeypatch.setenv("QA_LLM_RETRIES", "1")
+    monkeypatch.setenv("QA_LLM_REPAIR_RETRIES", "1")
+
+    emb_settings = Settings(
+        provider="ollama",
+        model="nomic-embed-text",
+        ollama_url=ollama_url,
+        dimension=768,
+        batch_size=16,
+        timeout=20.0,
+        retries=1,
+        contextual_retrieval=True,
+        confidence_threshold=0.45,
+    )
+    ollama_enc = OllamaEncoder(emb_settings)
+    assert ollama_enc.identity == "ollama:nomic-embed-text:768"
+    assert verify_embedding_dimension(ollama_enc, emb_settings) == 768
+
+    # 1. Live dimension + L2 normalization + semantic similarity sanity
+    live_vecs = embed_batches(
+        ollama_enc,
+        emb_settings,
+        [
+            "Paid time off and annual vacation allowance policy",
+            "How many holidays do employees get per year?",
+            "Corporate firewall TLS certificate rotation schedule",
+        ],
+    )
+    assert len(live_vecs) == 3
+    assert all(len(v) == 768 for v in live_vecs)
+    assert all(math.hypot(*v) == pytest.approx(1.0, rel=1e-5) for v in live_vecs)
+    sim_related = sum(a * b for a, b in zip(live_vecs[0], live_vecs[1]))
+    sim_unrelated = sum(a * b for a, b in zip(live_vecs[0], live_vecs[2]))
+    assert sim_related > sim_unrelated
+
+    # Unreachable Ollama must fail with actionable PipelineError (never silent fallback)
+    bad_settings = Settings(provider="ollama", model="nomic-embed-text", ollama_url="http://127.0.0.1:1", dimension=768, timeout=1.0, retries=0)
+    with pytest.raises(PipelineError) as exc_unreach:
+        embed_batches(OllamaEncoder(bad_settings), bad_settings, ["probe"])
+    assert exc_unreach.value.status == 503
+
+    # 2. Seed existing docs with Ollama + pgvector and verify safe force re-embedding
+    migrate(pg_db.migrator_url)
+    create_tenant(pg_db.migrator_url, "AcmeLive")
+    create_tenant(pg_db.migrator_url, "NorthstarLive")
+    with connect(pg_db.migrator_url) as db:
+        t_acme = str(db.execute("SELECT id FROM tenants WHERE name='AcmeLive'").fetchone()[0])
+        t_north = str(db.execute("SELECT id FROM tenants WHERE name='NorthstarLive'").fetchone()[0])
+
+    ollama_ing = Ingestion(pg_db.url, ollama_enc, emb_settings, PgVectorIndex(emb_settings.dimension))
+    doc_hr = ollama_ing.upload(
+        t_acme,
+        "acme-hr-handbook.txt",
+        "text/plain",
+        b"Employee EMP_102 leads platform onboarding. Standard annual vacation allowance is 22 paid days.",
+    )["document_id"]
+    doc_temp = ollama_ing.upload(
+        t_acme,
+        "acme-temp-notice.txt",
+        "text/plain",
+        b"Temporary shuttle bus bay ZETA-999 departs at 18:00.",
+    )["document_id"]
+    doc_north = ollama_ing.upload(
+        t_north,
+        "northstar-ops.txt",
+        "text/plain",
+        b"Incident ticket NA-0001 requires dual-control database signoff.",
+    )["document_id"]
+
+    with connect(pg_db.url, tenant_id=t_acme) as db:
+        pre_passages = db.execute(
+            "SELECT tenant_id, document_id, id, page, start_offset, end_offset, content FROM passages ORDER BY tenant_id, document_id, position"
+        ).fetchall()
+        pre_snapshot_acme = [tuple(r) for r in pre_passages]
+
+    for tid, did in ((t_acme, doc_hr), (t_acme, doc_temp), (t_north, doc_north)):
+        assert ollama_ing.reembed_document(tid, did, force=True)["status"] == "reembedded"
+
+    with connect(pg_db.url, tenant_id=t_acme) as db:
+        post_passages = db.execute(
+            "SELECT tenant_id, document_id, id, page, start_offset, end_offset, content FROM passages ORDER BY tenant_id, document_id, position"
+        ).fetchall()
+        assert [tuple(r) for r in post_passages] == pre_snapshot_acme
+        orm_rows = db.orm.execute(select(Passage)).scalars().all()
+        for r in orm_rows:
+            assert len(r.vector) == 768
+            assert math.hypot(*r.vector) == pytest.approx(1.0, rel=1e-4)
+        assert set(r[0] for r in db.execute("SELECT DISTINCT model FROM ingestion").fetchall()) == {
+            "ollama:nomic-embed-text:768"
+        }
+
+    # 3. Dense, BM25, Hybrid+RRF+Rerank, exact identifiers, tenant isolation, RAG citations & deletion
+    retrieval = Retrieval(pg_db.url, ollama_enc, emb_settings, PgVectorIndex(emb_settings.dimension))
+    dense_hits = retrieval.search(t_acme, "paid time off holidays per year", method="dense", k=3)
+    assert any(h["document_id"] == doc_hr for h in dense_hits)
+    bm25_id = retrieval.search(t_acme, "EMP_102", method="bm25", k=3)
+    assert [h["document_id"] for h in bm25_id] == [doc_hr]
+    hyb_id = retrieval.search(t_north, "NA-0001", method="hybrid", k=3)
+    assert [h["document_id"] for h in hyb_id] == [doc_north]
+    assert retrieval.search(t_acme, "NA-0001", method="bm25", k=3) == []
+    assert all(h["document_id"] != doc_north for h in retrieval.search(t_acme, "NA-0001", method="hybrid", k=3))
+
+    rag = RAGOrchestrator(retrieval, provider_from_environment())
+    ans = rag.ask(t_acme, "How many paid vacation days are included in the handbook?", top_k=3)
+    assert not ans.insufficient_evidence
+    assert "22" in ans.answer
+    assert any(c.document_id == doc_hr for c in ans.citations)
+
+    cross_ans = rag.ask(t_acme, "What is incident ticket NA-0001?", top_k=3)
+    assert cross_ans.insufficient_evidence is True
+    assert "dual-control" not in cross_ans.answer
+
+    # Deletion removes chunks & postings cleanly from retrieval
+    with connect(pg_db.url, tenant_id=t_acme) as db:
+        db.execute("DELETE FROM documents WHERE tenant_id=? AND id=?", (t_acme, doc_temp))
+    assert retrieval.search(t_acme, "ZETA-999", method="bm25", k=3) == []
+    assert all(h["document_id"] != doc_temp for h in retrieval.search(t_acme, "ZETA-999", method="hybrid", k=5))

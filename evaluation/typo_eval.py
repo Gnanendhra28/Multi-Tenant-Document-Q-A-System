@@ -3,21 +3,20 @@ from __future__ import annotations
 
 from json import dumps
 import json
-from pathlib import Path
 from statistics import mean
-from tempfile import TemporaryDirectory
 from time import perf_counter
 from uuid import NAMESPACE_URL, uuid5
 
 from app.answering import MockLLMProvider, RAGOrchestrator
-from app.db import connect, create_tenant, migrate
-from app.embeddings import LocalEncoder
+from app.db import connect
+from app.embeddings import OllamaEncoder
 from app.extraction import Source
 from app.ingestion import Ingestion
 from app.query_transform import correct_query
 from app.refinement import Refinement
-from app.retrieval import Retrieval, SQLiteIndex
+from app.retrieval import PgVectorIndex, Retrieval
 from app.settings import Settings
+from evaluation._pg_eval import pg_eval_env
 from evaluation.framework import ndcg_at_k, percentile
 from evaluation.run import metrics as retrieval_metrics
 
@@ -223,29 +222,27 @@ def _run_mode(ret: Retrieval, rag: RAGOrchestrator, tenant: str, *, typo_toleran
 
 
 def run_benchmark() -> dict:
-    with TemporaryDirectory() as tmp:
-        db_path = Path(tmp) / "typo_eval.db"
-        migrate(db_path)
+    with pg_eval_env() as env:
         tenant = str(uuid5(NAMESPACE_URL, "typo-eval:tenant"))
-        with connect(db_path) as db:
+        with connect(env.migrator_url) as db:
             db.execute(
                 "INSERT INTO tenants(id, name, key_hash) VALUES (?, ?, ?)",
                 (tenant, "EvalTenant", "typo-eval-key-hash"),
             )
 
-        settings = Settings(chunk_size=600, overlap=80, contextual_retrieval=True)
-        enc = LocalEncoder(settings)
-        idx = SQLiteIndex()
-        ing = Ingestion(db_path, enc, settings, idx)
+        settings = Settings(chunk_size=600, overlap=80, contextual_retrieval=True, ollama_url=env.ollama_url)
+        enc = OllamaEncoder(settings)
+        idx = PgVectorIndex(settings.dimension)
+        ing = Ingestion(env.runtime_url, enc, settings, idx)
         for name, (body, meta) in EVAL_DOCUMENTS.items():
             did = str(uuid5(NAMESPACE_URL, f"typo-eval:doc:{name}"))
             ing.persist(tenant, did, f"{name}.txt", "text/plain", len(body), did, Source([body], meta), new=True)
 
-        with connect(db_path, tenant_id=tenant) as db:
+        with connect(env.runtime_url, tenant_id=tenant) as db:
             rows = db.execute("SELECT term, sum(frequency) FROM postings WHERE tenant_id=? GROUP BY term", (tenant,)).fetchall()
             tenant_vocab = {str(r[0]): int(r[1]) for r in rows}
 
-        ret = Retrieval(db_path, enc, settings, idx)
+        ret = Retrieval(env.runtime_url, enc, settings, idx)
         rag = RAGOrchestrator(ret, MockLLMProvider())
         baseline = _run_mode(ret, rag, tenant, typo_tolerance=False, tenant_vocab=tenant_vocab)
         enhanced = _run_mode(ret, rag, tenant, typo_tolerance=True, tenant_vocab=tenant_vocab)

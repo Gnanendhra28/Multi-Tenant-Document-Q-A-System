@@ -4,24 +4,24 @@ from __future__ import annotations
 from io import BytesIO
 import logging
 import secrets
-import sqlite3
 import time
 from uuid import uuid4
 import zipfile
 
 import docx
 import httpx
+import psycopg
 from pptx import Presentation
 from pptx.util import Inches
 import pytest
 
 from app.db import connect, create_tenant, migrate
-from app.embeddings import LocalEncoder
+from app.embeddings import OllamaEncoder
 from app.extraction import Loader, PipelineError, RecursiveChunker
 from app.ingestion import Ingestion
 from app.jobs import process_one, submit
 from app.main import create_app
-from app.retrieval import SQLiteIndex
+from app.retrieval import PgVectorIndex
 from app.settings import Settings
 
 
@@ -290,17 +290,18 @@ def test_format_validation_security_zip_bombs_traversal_and_malformed_inputs():
         assert csv_err.value.status == 422
 
 
-def test_end_to_end_worker_rag_citations_isolation_and_deletion(tmp_path, monkeypatch):
+def test_end_to_end_worker_rag_citations_isolation_and_deletion(pg_db, monkeypatch):
     monkeypatch.setenv("QA_LLM_PROVIDER", "mock")
-    db_path = tmp_path / "formats_e2e.db"
-    migrate(db_path)
+    db_path = pg_db.url
+    migrator = pg_db.migrator_url
+    migrate(migrator)
 
     tokens: dict[str, tuple[str, str]] = {}
     for name in ("FormatCorp", "RivalCorp"):
-        create_tenant(db_path, name)
+        create_tenant(migrator, name)
         tok = secrets.token_urlsafe(32)
         uid = str(uuid4())
-        with connect(db_path) as db:
+        with connect(migrator) as db:
             tid = db.execute("SELECT id FROM tenants WHERE name=?", (name,)).fetchone()[0]
             db.execute(
                 "INSERT INTO accounts(id, tenant_id, username, password_hash, role, status) "
@@ -319,8 +320,8 @@ def test_end_to_end_worker_rag_citations_isolation_and_deletion(tmp_path, monkey
         tokens[name] = (tid, tok)
 
     settings = Settings(chunk_size=700, overlap=80, contextual_retrieval=True)
-    enc = LocalEncoder(settings)
-    idx = SQLiteIndex()
+    enc = OllamaEncoder(settings)
+    idx = PgVectorIndex(settings.dimension)
     ing = Ingestion(db_path, enc, settings, idx)
     app = create_app(db_path)
 
@@ -472,16 +473,16 @@ def test_end_to_end_worker_rag_citations_isolation_and_deletion(tmp_path, monkey
     asyncio.run(scenario())
 
 
-def test_csv_failed_job_observability_storage_vs_parser_and_recovery(tmp_path, caplog):
+def test_csv_failed_job_observability_storage_vs_parser_and_recovery(pg_db, caplog):
     caplog.set_level(logging.INFO, logger="uvicorn.error.phase2")
-    db_path = tmp_path / "csv_recovery.db"
-    migrate(db_path)
-    create_tenant(db_path, "GreenCart Logistics")
-    with connect(db_path) as db:
+    db_path = pg_db.url
+    migrate(pg_db.migrator_url)
+    create_tenant(pg_db.migrator_url, "GreenCart Logistics")
+    with connect(pg_db.migrator_url) as db:
         tid = db.execute("SELECT id FROM tenants WHERE name='GreenCart Logistics'").fetchone()[0]
 
     settings = Settings()
-    ing = Ingestion(db_path, LocalEncoder(settings), settings, SQLiteIndex())
+    ing = Ingestion(db_path, OllamaEncoder(settings), settings, PgVectorIndex(settings.dimension))
 
     # 1. Malformed CSV reports specific actionable failure, never raw cell values or opaque text
     bad_csv = b"OrderID,SecretCell\n1,TOP_SECRET_ROW_VALUE,extra_col\n"
@@ -498,14 +499,14 @@ def test_csv_failed_job_observability_storage_vs_parser_and_recovery(tmp_path, c
     # 2. Storage error vs unexpected worker exception logging + safe transient retry without duplicates
     valid_csv = b"RouteID,Status\nRT-01,Delivered\n"
     retry_job = submit(db_path, tid, "routes.csv", "text/csv", valid_csv)
-    ing_flaky = Ingestion(db_path, LocalEncoder(settings), settings, SQLiteIndex())
+    ing_flaky = Ingestion(db_path, OllamaEncoder(settings), settings, PgVectorIndex(settings.dimension))
     orig_upload = ing_flaky.upload
     calls = {"n": 0}
 
     def flaky_storage_then_ok(t, fn, m, d):
         calls["n"] += 1
         if calls["n"] == 1:
-            raise sqlite3.OperationalError("database is locked SENSITIVE_SECRET_TOKEN")
+            raise psycopg.OperationalError("database is locked SENSITIVE_SECRET_TOKEN")
         return orig_upload(t, fn, m, d)
 
     ing_flaky.upload = flaky_storage_then_ok  # type: ignore[method-assign]
@@ -526,7 +527,7 @@ def test_csv_failed_job_observability_storage_vs_parser_and_recovery(tmp_path, c
 
     # Unexpected exception logs safe traceback frames without secret exception string
     unexp = submit(db_path, tid, "boom.csv", "text/csv", b"A,B\n1,2\n")
-    ing_boom = Ingestion(db_path, LocalEncoder(settings), settings, SQLiteIndex())
+    ing_boom = Ingestion(db_path, OllamaEncoder(settings), settings, PgVectorIndex(settings.dimension))
     ing_boom.upload = lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("DO_NOT_LEAK_TOKEN"))  # type: ignore[method-assign]
     assert process_one(db_path, ing_boom)
     assert "worker_job_exception" in caplog.text and "flaky" not in unexp["id"]
@@ -548,22 +549,23 @@ def test_csv_failed_job_observability_storage_vs_parser_and_recovery(tmp_path, c
     assert rec_done["status"] == "completed" and rec_done["attempts"] == 1 and rec_done["document_id"] and rec_done["failure"] is None
 
 
-def test_unified_dedup_encodings_reindex_and_observability(tmp_path, monkeypatch, caplog):
+def test_unified_dedup_encodings_reindex_and_observability(pg_db, monkeypatch, caplog):
     import asyncio
     import logging
     import secrets
     caplog.set_level(logging.INFO, logger="uvicorn.error.phase2")
     monkeypatch.setenv("QA_LLM_PROVIDER", "mock")
-    db_path = tmp_path / "unified_ops.db"
-    migrate(db_path)
+    db_path = pg_db.url
+    migrator = pg_db.migrator_url
+    migrate(migrator)
 
     from app.db import digest
     tenants = {}
     for name in ("UnifiedAlpha", "UnifiedBeta"):
-        create_tenant(db_path, name)
+        create_tenant(migrator, name)
         tok = secrets.token_urlsafe(32)
         uid = str(uuid4())
-        with connect(db_path) as db:
+        with connect(migrator) as db:
             tid = db.execute("SELECT id FROM tenants WHERE name=?", (name,)).fetchone()[0]
             db.execute("INSERT INTO accounts(id, tenant_id, username, password_hash, role, status) VALUES (?, ?, 'admin', 'h', 'company_admin', 'active')", (uid, tid))
             db.execute("INSERT INTO sessions(digest, tenant_id, account_id, expires) VALUES (?, ?, ?, ?)", (digest(tok), tid, uid, int(time.time()) + 3600))
@@ -580,8 +582,8 @@ def test_unified_dedup_encodings_reindex_and_observability(tmp_path, monkeypatch
         with pytest.raises(PipelineError):
             loader.load("bin.txt", "text/plain", bad_txt)
 
-    enc = LocalEncoder(settings)
-    idx = SQLiteIndex()
+    enc = OllamaEncoder(settings)
+    idx = PgVectorIndex(settings.dimension)
     ing = Ingestion(db_path, enc, settings, idx)
     app = create_app(db_path)
     ha = {"Authorization": f"Bearer {tenants['UnifiedAlpha'][1]}"}

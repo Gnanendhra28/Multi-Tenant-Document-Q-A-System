@@ -1,5 +1,4 @@
 """Harden account status enforcement, revocable tenant-key browser sessions, and tenant key rotation under PostgreSQL RLS."""
-from pathlib import Path
 from alembic import op
 
 revision = "0007_auth_hardening"
@@ -7,10 +6,17 @@ down_revision = "0006_invites"
 
 
 def upgrade():
-    path = Path(__file__).resolve().parents[2] / "app/migrations/007_auth_hardening.sql"
-    for statement in path.read_text().split(";"):
-        if statement.strip():
-            op.execute(statement)
+    op.execute("ALTER TABLE accounts ADD COLUMN status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','disabled'))")
+    op.execute(
+        """
+        CREATE TABLE tenant_key_sessions (
+            digest TEXT PRIMARY KEY,
+            tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+            expires BIGINT NOT NULL
+        )
+        """
+    )
+    op.execute("CREATE INDEX tenant_key_session_expiry ON tenant_key_sessions(expires)")
 
     op.execute("ALTER TABLE tenant_key_sessions ENABLE ROW LEVEL SECURITY")
     op.execute("ALTER TABLE tenant_key_sessions FORCE ROW LEVEL SECURITY")

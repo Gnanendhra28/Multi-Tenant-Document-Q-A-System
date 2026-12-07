@@ -15,13 +15,13 @@ from pptx import Presentation
 import pytest
 
 from app.db import connect, create_tenant, digest, migrate
-from app.embeddings import LocalEncoder
+from app.embeddings import OllamaEncoder
 from app.extraction import PipelineError
 import app.extraction as extraction_mod
 from app.ingestion import Ingestion
 from app.jobs import process_one, submit
 from app.main import create_app
-from app.retrieval import SQLiteIndex
+from app.retrieval import PgVectorIndex
 from app.settings import Settings
 
 DEMO_PACK_ROOT = Path("/Users/gnanendhrajoy/Downloads/Expanded_Three_Company_Demo_Document_Pack")
@@ -104,18 +104,19 @@ def _make_pptx_fixture(company: str, fact: str) -> bytes:
 
 
 @pytest.mark.skipif(not DEMO_PACK_ROOT.exists(), reason="Three-company demo pack directory not present on host")
-def test_all_nine_demo_documents_plus_docx_pptx_across_three_tenants(tmp_path, monkeypatch):
+def test_all_nine_demo_documents_plus_docx_pptx_across_three_tenants(pg_db, monkeypatch):
     monkeypatch.setenv("QA_LLM_PROVIDER", "mock")
     monkeypatch.setenv("QA_ASK_CACHE", "1")
-    db_path = tmp_path / "three_companies.db"
-    migrate(db_path)
+    db_path = pg_db.url
+    migrator = pg_db.migrator_url
+    migrate(migrator)
 
     tenant_meta: dict[str, dict] = {}
     for company_name in COMPANIES:
-        create_tenant(db_path, company_name)
+        create_tenant(migrator, company_name)
         tok = secrets.token_urlsafe(32)
         uid = str(uuid4())
-        with connect(db_path) as db:
+        with connect(migrator) as db:
             tid = db.execute("SELECT id FROM tenants WHERE name=?", (company_name,)).fetchone()[0]
             db.execute(
                 "INSERT INTO accounts(id, tenant_id, username, password_hash, role, status) VALUES (?, ?, 'admin', 'h', 'company_admin', 'active')",
@@ -128,8 +129,8 @@ def test_all_nine_demo_documents_plus_docx_pptx_across_three_tenants(tmp_path, m
         tenant_meta[company_name] = {"tid": tid, "headers": {"Authorization": f"Bearer {tok}"}}
 
     settings = Settings(chunk_size=900, overlap=100, contextual_retrieval=True)
-    enc = LocalEncoder(settings)
-    idx = SQLiteIndex()
+    enc = OllamaEncoder(settings)
+    idx = PgVectorIndex(settings.dimension)
     ing = Ingestion(db_path, enc, settings, idx)
     app = create_app(db_path)
 
@@ -275,17 +276,17 @@ def test_all_nine_demo_documents_plus_docx_pptx_across_three_tenants(tmp_path, m
     asyncio.run(exercise())
 
 
-def test_structured_error_codes_and_stage_isolation(tmp_path, monkeypatch, caplog):
+def test_structured_error_codes_and_stage_isolation(pg_db, monkeypatch, caplog):
     caplog.set_level(logging.INFO, logger="uvicorn.error.phase2")
-    db_path = tmp_path / "failure_taxonomy.db"
-    migrate(db_path)
-    create_tenant(db_path, "TaxoTenant")
-    with connect(db_path) as db:
+    db_path = pg_db.url
+    migrate(pg_db.migrator_url)
+    create_tenant(pg_db.migrator_url, "TaxoTenant")
+    with connect(pg_db.migrator_url) as db:
         tid = db.execute("SELECT id FROM tenants WHERE name='TaxoTenant'").fetchone()[0]
 
     settings = Settings()
-    enc = LocalEncoder(settings)
-    idx = SQLiteIndex()
+    enc = OllamaEncoder(settings)
+    idx = PgVectorIndex(settings.dimension)
 
     # 1. UNSUPPORTED_FILE_TYPE rejected upfront at submit()
     with pytest.raises(PipelineError) as e_type:

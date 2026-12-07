@@ -6,9 +6,14 @@ x-app: &app
     - ALL
   environment:
     QA_ENV: ${QA_ENV:-development}
-    QA_DATABASE_URL: postgresql+psycopg://${QA_DB_USER:-qa_app}:${QA_DB_PASSWORD:?set a URL-safe runtime database password}@db/qa
+    QA_DATABASE_URL: postgresql+psycopg://${QA_DB_USER:-qa_app}:${QA_DB_PASSWORD:?set a URL-safe runtime database password}@db:5432/${POSTGRES_DB:-document_qa}
     QA_DB_USER: ${QA_DB_USER:-qa_app}
     QA_REDIS_URL: redis://redis:6379/0
+    QA_PROVIDER: ${QA_PROVIDER:-ollama}
+    QA_MODEL: ${QA_MODEL:-nomic-embed-text}
+    QA_OLLAMA_URL: ${QA_OLLAMA_URL:-http://host.docker.internal:11434}
+    QA_DIMENSION: ${QA_DIMENSION:-768}
+    QA_VECTOR_BACKEND: ${QA_VECTOR_BACKEND:-pgvector}
     QA_LLM_PROVIDER: ${QA_LLM_PROVIDER:-mock}
     QA_LLM_MODEL: ${QA_LLM_MODEL:-}
     QA_LLM_BASE_URL: ${QA_LLM_BASE_URL:-}
@@ -30,19 +35,21 @@ x-app: &app
     QA_TRACE_CONSOLE: ${QA_TRACE_CONSOLE:-0}
     QA_ROUTING_ENABLED: ${QA_ROUTING_ENABLED:-0}
     QA_ASK_CACHE: ${QA_ASK_CACHE:-0}
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
   depends_on:
     db: {condition: service_healthy}
     redis: {condition: service_healthy}
 services:
   db:
-    image: postgres:16
+    image: pgvector/pgvector:pg16
     environment:
-      POSTGRES_USER: qa
+      POSTGRES_USER: ${POSTGRES_USER:-qa}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
-      POSTGRES_DB: qa
+      POSTGRES_DB: ${POSTGRES_DB:-document_qa}
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
-      test: ["CMD","pg_isready","-U","qa"]
+      test: ["CMD-SHELL","pg_isready -U ${POSTGRES_USER:-qa} -d ${POSTGRES_DB:-document_qa}"]
       interval: 3s
       timeout: 3s
       retries: 30
@@ -66,7 +73,7 @@ services:
     cap_drop:
       - ALL
     environment:
-      QA_DATABASE_URL: postgresql+psycopg://qa:${POSTGRES_PASSWORD:?set a URL-safe database password}@db/qa
+      QA_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-qa}:${POSTGRES_PASSWORD:?set a URL-safe database password}@db:5432/${POSTGRES_DB:-document_qa}
       QA_DB_USER: ${QA_DB_USER:-qa_app}
       QA_DB_PASSWORD: ${QA_DB_PASSWORD:?set a URL-safe runtime database password}
     depends_on:

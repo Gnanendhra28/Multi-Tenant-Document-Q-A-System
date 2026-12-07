@@ -20,6 +20,7 @@ opentelemetry-api==1.45.3
 opentelemetry-sdk==1.45.3
 opentelemetry-semantic-conventions==0.66b3
 packaging==26.3
+pgvector==0.5.1
 pillow==13.0.0
 pluggy==1.7.0
 psycopg==3.3.9

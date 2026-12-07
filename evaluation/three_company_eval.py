@@ -1,12 +1,11 @@
 """Systematic 3-company multi-format RAG evaluation benchmark (Northstar, GreenCart, Meridian)."""
 from __future__ import annotations
 
+from io import BytesIO
 import json
 import os
-from io import BytesIO
 from pathlib import Path
 from statistics import mean
-from tempfile import TemporaryDirectory
 from time import perf_counter
 from uuid import uuid4
 
@@ -14,15 +13,16 @@ from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from app.answering import MockLLMProvider, RAGOrchestrator
-from app.db import connect, create_tenant, migrate
-from app.embeddings import LocalEncoder, embed_batches
+from app.db import connect, create_tenant
+from app.embeddings import OllamaEncoder, embed_batches
 from app.extraction import RecursiveChunker
 from app.ingestion import Ingestion
 from app.jobs import process_one, submit
 from app.refinement import Refinement
-from app.retrieval import Retrieval, SQLiteIndex
+from app.retrieval import PgVectorIndex, Retrieval
 from app.settings import Settings
 from app.usage_accounting import estimate_tokens
+from evaluation._pg_eval import pg_eval_env
 from evaluation.framework import ndcg_at_k
 from evaluation.run import metrics as retrieval_metrics
 
@@ -193,43 +193,40 @@ EVAL_TENANTS: dict[str, dict] = {
 def run_three_company_evaluation() -> dict:
     pack_root = _resolve_demo_pack_root()
 
-    with TemporaryDirectory() as tmp:
-        db_path = Path(tmp) / "three_company_eval.db"
-        migrate(db_path)
-
-        settings = Settings(chunk_size=900, overlap=100, contextual_retrieval=True)
-        enc = LocalEncoder(settings)
-        idx = SQLiteIndex()
-        ing = Ingestion(db_path, enc, settings, idx)
+    with pg_eval_env() as env:
+        settings = Settings(chunk_size=900, overlap=100, contextual_retrieval=True, ollama_url=env.ollama_url)
+        enc = OllamaEncoder(settings)
+        idx = PgVectorIndex(settings.dimension)
+        ing = Ingestion(env.runtime_url, enc, settings, idx)
 
         tenant_ids: dict[str, str] = {}
         submitted = 0
         chunk_total = 0
         passed_jobs = 0
         for company, spec in EVAL_TENANTS.items():
-            create_tenant(db_path, company)
-            with connect(db_path) as db:
+            create_tenant(env.migrator_url, company)
+            with connect(env.migrator_url) as db:
                 tid = db.execute("SELECT id FROM tenants WHERE name=?", (company,)).fetchone()[0]
             tenant_ids[company] = tid
             for fname, mime in spec["files"]:
                 raw = _load_company_file_bytes(pack_root, company, spec["dir"], fname)
-                submit(db_path, tid, fname, mime, raw)
+                submit(env.runtime_url, tid, fname, mime, raw)
                 submitted += 1
 
-        while process_one(db_path, ing):
+        while process_one(env.runtime_url, ing):
             passed_jobs += 1
 
         dup_chunks = 0
         indexed_docs = 0
         for tid in tenant_ids.values():
-            with connect(db_path, tenant_id=tid) as db:
+            with connect(env.runtime_url, tenant_id=tid) as db:
                 indexed_docs += db.execute("SELECT count(*) FROM ingestion WHERE tenant_id=? AND model IS NOT NULL", (tid,)).fetchone()[0]
                 rows = db.execute("SELECT content FROM passages WHERE tenant_id=?", (tid,)).fetchall()
                 chunk_total += len(rows)
                 contents = [" ".join(r[0].split()).casefold() for r in rows]
                 dup_chunks += max(0, len(contents) - len(set(contents)))
 
-        ret = Retrieval(db_path, enc, settings, idx)
+        ret = Retrieval(env.runtime_url, enc, settings, idx)
         rag = RAGOrchestrator(ret, MockLLMProvider())
 
         def eval_mode(name: str, ref: Refinement) -> dict:

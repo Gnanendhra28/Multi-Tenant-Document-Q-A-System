@@ -7,24 +7,23 @@ from app.db import connect, create_tenant, migrate
 from app.main import create_app
 
 
-def test_phase8_frontend_support_endpoints_and_rbac(tmp_path):
+def test_phase8_frontend_support_endpoints_and_rbac(pg_db):
     import secrets
     import time
     from uuid import uuid4
     from app.db import digest
-    path = tmp_path / "p8.db"
-    migrate(path)
+    migrate(pg_db.migrator_url)
     tokens = []
     for name in ("Acme", "Beta"):
-        create_tenant(path, name)
+        create_tenant(pg_db.migrator_url, name)
         tok = secrets.token_urlsafe(32)
         uid = str(uuid4())
-        with connect(path) as db:
+        with connect(pg_db.migrator_url) as db:
             tid = db.execute("SELECT id FROM tenants WHERE name=?", (name,)).fetchone()[0]
             db.execute("INSERT INTO accounts(id, tenant_id, username, password_hash, role, status) VALUES (?, ?, 'owner', 'h', 'company_admin', 'active')", (uid, tid))
             db.execute("INSERT INTO sessions(digest, tenant_id, account_id, expires) VALUES (?, ?, ?, ?)", (digest(tok), tid, uid, int(time.time()) + 3600))
         tokens.append(tok)
-    api = create_app(path)
+    api = create_app(pg_db.url)
 
     async def exercise():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url="http://test") as c:

@@ -4,8 +4,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-from pathlib import Path
-import sqlite3
 import subprocess
 import sys
 import time
@@ -15,13 +13,13 @@ import httpx
 import pytest
 
 from app.auth import hasher
-from app.db import bootstrap_platform_owner, connect, create_tenant, digest, migrate
-from app.embeddings import LocalEncoder
+from app.db import bootstrap_platform_owner, connect, create_tenant, digest, migrate, migration_reconciliation_report
+from app.embeddings import OllamaEncoder
 from app.infrastructure import reset_auth_rate_limits
 from app.ingestion import Ingestion
 from app.jobs import process_one
 from app.main import create_app
-from app.retrieval import SQLiteIndex
+from app.retrieval import PgVectorIndex
 from app.settings import Settings
 
 
@@ -32,10 +30,11 @@ def _reset_limits():
     reset_auth_rate_limits()
 
 
-def test_cli_bootstrap_owner_idempotent_and_migration_reconciliation(tmp_path):
-    db_path = tmp_path / "cli_boot.db"
+def test_cli_bootstrap_owner_idempotent_and_migration_reconciliation(pg_db):
+    pg_url = pg_db.migrator_url
+    migrate(pg_url)
     secret = "PlatformSecretPass2026!"
-    env = {k: v for k, v in os.environ.items() if k != "QA_DATABASE_URL"} | {"QA_DATABASE": str(db_path)}
+    env = dict(os.environ) | {"QA_DATABASE_URL": pg_url}
 
     res = subprocess.run(
         [sys.executable, "-m", "app.cli", "bootstrap-owner", "--username", "root.owner", "--password-stdin"],
@@ -58,38 +57,34 @@ def test_cli_bootstrap_owner_idempotent_and_migration_reconciliation(tmp_path):
         text=True,
     )
     assert dup.returncode != 0
-    with connect(db_path) as db:
+    with connect(pg_url) as db:
         rows = db.execute("SELECT username FROM platform_accounts").fetchall()
     assert [r[0] for r in rows] == ["root.owner"]
 
-    # Legacy DB (schema 007) with multiple admins fails migration 008 loudly without altering roles
-    legacy_multi = tmp_path / "legacy_multi.db"
-    schemas = sorted(Path("app/migrations").glob("*.sql"))[:7]
-    raw = sqlite3.connect(legacy_multi)
-    for idx, s in enumerate(schemas, start=1):
-        raw.executescript(s.read_text())
-        raw.execute(f"PRAGMA user_version = {idx}")
-    raw.execute("INSERT INTO tenants(id, name, key_hash) VALUES ('t1', 'MultiAdminCo', 'kh1')")
-    raw.execute("INSERT INTO accounts(id, tenant_id, username, password_hash, role, status) VALUES ('a1', 't1', 'adm1', 'h1', 'admin', 'active')")
-    raw.execute("INSERT INTO accounts(id, tenant_id, username, password_hash, role, status) VALUES ('a2', 't1', 'adm2', 'h2', 'admin', 'active')")
-    raw.commit()
-    raw.close()
-
-    with pytest.raises(RuntimeError, match="multiple admin accounts"):
-        migrate(legacy_multi)
-
-    # Confirm no silent demotion occurred
-    chk = sqlite3.connect(legacy_multi)
-    roles = [r[0] for r in chk.execute("SELECT role FROM accounts ORDER BY id").fetchall()]
-    ver = chk.execute("PRAGMA user_version").fetchone()[0]
-    chk.close()
-    assert roles == ["admin", "admin"] and ver == 7
+    # Migration reconciliation detects zero-admin vs single-admin tenants in PostgreSQL without altering roles
+    create_tenant(pg_url, "ZeroAdminCo")
+    create_tenant(pg_url, "SingleAdminCo")
+    with connect(pg_url) as db:
+        tid_zero = db.execute("SELECT id FROM tenants WHERE name=?", ("ZeroAdminCo",)).fetchone()[0]
+        tid_single = db.execute("SELECT id FROM tenants WHERE name=?", ("SingleAdminCo",)).fetchone()[0]
+        db.execute(
+            "INSERT INTO accounts(id, tenant_id, username, password_hash, role, status) VALUES (?, ?, 'adm1', 'h1', 'company_admin', 'active')",
+            (str(uuid4()), tid_single),
+        )
+    report = migration_reconciliation_report(pg_url)
+    assert [entry["tenant_name"] for entry in report["zero_admin_tenants"]] == ["ZeroAdminCo"]
+    assert [entry["tenant_name"] for entry in report["single_admin_tenants"]] == ["SingleAdminCo"]
+    assert report["multi_admin_tenants"] == []
+    with connect(pg_url) as db:
+        assert db.execute("SELECT count(*) FROM accounts WHERE tenant_id=?", (tid_zero,)).fetchone()[0] == 0
+        roles = [r[0] for r in db.execute("SELECT role FROM accounts WHERE tenant_id=?", (tid_single,)).fetchall()]
+    assert roles == ["company_admin"]
 
 
-def test_platform_owner_boundary_provisioning_activation_and_isolation(tmp_path):
-    db_path = tmp_path / "platform_ops.db"
-    migrate(db_path)
-    bootstrap_platform_owner(db_path, "sys.owner", hasher.hash("SystemOwnerPass2026!"))
+def test_platform_owner_boundary_provisioning_activation_and_isolation(pg_db):
+    db_path = pg_db.url
+    migrate(pg_db.migrator_url)
+    bootstrap_platform_owner(pg_db.migrator_url, "sys.owner", hasher.hash("SystemOwnerPass2026!"))
     api = create_app(db_path)
 
     async def exercise():
@@ -128,7 +123,7 @@ def test_platform_owner_boundary_provisioning_activation_and_isolation(tmp_path)
             assert (await c.post("/v1/platform/tenants", headers=hp, json={"name": "NovaCorp", "admin_username": "other"})).status_code == 409
 
             # Verify raw activation token is NOT persisted in DB
-            with connect(db_path) as db:
+            with connect(pg_db.migrator_url) as db:
                 assert db.execute("SELECT count(*) FROM account_tokens WHERE digest=?", (act_token,)).fetchone()[0] == 0
                 assert db.execute("SELECT digest FROM account_tokens WHERE tenant_id=?", (tid,)).fetchone()[0] == digest(act_token)
 
@@ -180,16 +175,16 @@ def test_platform_owner_boundary_provisioning_activation_and_isolation(tmp_path)
     asyncio.run(exercise())
 
 
-def test_company_admin_restrictions_replacement_suspension_and_password_reset(tmp_path):
-    db_path = tmp_path / "lifecycle.db"
-    migrate(db_path)
-    bootstrap_platform_owner(db_path, "sys.owner", hasher.hash("SystemOwnerPass2026!"))
+def test_company_admin_restrictions_replacement_suspension_and_password_reset(pg_db):
+    db_path = pg_db.url
+    migrate(pg_db.migrator_url)
+    bootstrap_platform_owner(pg_db.migrator_url, "sys.owner", hasher.hash("SystemOwnerPass2026!"))
 
     # Also test a zero-admin legacy tenant remains recoverable via System Owner replacement
-    create_tenant(db_path, "LegacyZeroAdmin")
+    create_tenant(pg_db.migrator_url, "LegacyZeroAdmin")
     api = create_app(db_path)
     s = Settings()
-    ing = Ingestion(db_path, LocalEncoder(s), s, SQLiteIndex())
+    ing = Ingestion(db_path, OllamaEncoder(s), s, PgVectorIndex(s.dimension))
 
     async def exercise():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url="http://test") as c:
@@ -267,7 +262,7 @@ def test_company_admin_restrictions_replacement_suspension_and_password_reset(tm
             assert rep.status_code == 200
             assert (await c.get("/v1/me", headers=ha)).status_code == 401
             assert (await c.post("/v1/login", json={"tenant": "BetaCo", "username": "beta.owner", "password": "BetaOwnerPass2026!"})).status_code == 401
-            with connect(db_path) as db:
+            with connect(pg_db.migrator_url) as db:
                 old_row = db.execute("SELECT role, status FROM accounts WHERE tenant_id=? AND id=?", (tid, ca_id)).fetchone()
             assert old_row["role"] == "member" and old_row["status"] == "disabled"
 

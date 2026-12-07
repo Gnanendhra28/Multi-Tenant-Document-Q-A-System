@@ -1,17 +1,14 @@
 import hashlib
 import json
-import logging
 import os
 import secrets
-import sqlite3
 import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-LATEST_PG_REVISION = "0010_corpus_version"
-_LOG = logging.getLogger("uvicorn.error.phase2")
+LATEST_PG_REVISION = "0011_pgvector_hnsw"
 
 
 def load_project_dotenv() -> None:
@@ -32,50 +29,43 @@ def load_project_dotenv() -> None:
             os.environ.setdefault(key, value)
 
 
-def database_path():
-    if url := os.getenv("QA_DATABASE_URL"):
-        if not url.startswith("postgresql+psycopg://"):
-            raise ValueError("QA_DATABASE_URL requires postgresql+psycopg")
-        return url
-    return Path(os.environ.get("QA_DATABASE", "data/qa.sqlite3"))
+def _require_postgres_url(url: object) -> str:
+    if not isinstance(url, str) or not url.strip():
+        raise RuntimeError(
+            "QA_DATABASE_URL must be configured (postgresql+psycopg://...); PostgreSQL is required."
+        )
+    cleaned = url.strip()
+    if not cleaned.startswith("postgresql+psycopg://"):
+        raise ValueError("QA_DATABASE_URL requires postgresql+psycopg://")
+    return cleaned
+
+
+def database_path() -> str:
+    return _require_postgres_url(os.getenv("QA_DATABASE_URL", ""))
 
 
 @contextmanager
 def connect(
-    path,
+    url: str,
     *,
     tenant_id: str | None = None,
     platform_actor_id: str | None = None,
     isolation_level: str | None = None,
 ):
-    if isinstance(path, str) and path.startswith("postgresql+psycopg://"):
-        from app.postgres import transaction
-        from app.events import timer
-        with (
-            timer("database_transaction"),
-            transaction(
-                path,
-                tenant_id=tenant_id,
-                platform_actor_id=platform_actor_id,
-                isolation_level=isolation_level,
-            ) as session,
-        ):
-            yield session
-        return
-    db = sqlite3.connect(path, timeout=10)
-    db.row_factory = sqlite3.Row
-    try:
-        db.execute("PRAGMA foreign_keys = ON")
-        db.execute("PRAGMA busy_timeout = 10000")
-        if str(path) != ":memory:":
-            db.execute("PRAGMA journal_mode = WAL")
-            db.execute("PRAGMA synchronous = NORMAL")
-        if isolation_level == "IMMEDIATE":
-            db.execute("BEGIN IMMEDIATE")
-        with db:
-            yield db
-    finally:
-        db.close()
+    pg_url = _require_postgres_url(url)
+    from app.events import timer
+    from app.postgres import transaction
+
+    with (
+        timer("database_transaction"),
+        transaction(
+            pg_url,
+            tenant_id=tenant_id,
+            platform_actor_id=platform_actor_id,
+            isolation_level=isolation_level,
+        ) as session,
+    ):
+        yield session
 
 
 def _reconcile_legacy_admins_report(db) -> dict:
@@ -117,86 +107,22 @@ def _reconcile_legacy_admins_report(db) -> dict:
     }
 
 
-def migration_reconciliation_report(path) -> dict:
+def migration_reconciliation_report(url: str) -> dict:
     """Inspect existing tenants for 0, 1, or >1 admin accounts without modifying data."""
-    with connect(path) as db:
+    with connect(url) as db:
         return _reconcile_legacy_admins_report(db)
 
 
-def migrate(path: str | Path):
-    if isinstance(path, str) and path.startswith("postgresql+psycopg://"):
-        with connect(path) as db:
-            version = db.execute("SELECT version_num FROM alembic_version").fetchone()
-            if not version or version[0] != LATEST_PG_REVISION:
-                raise RuntimeError("Run alembic upgrade head before starting")
-        return
-    if str(path) != ":memory:":
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-    schemas = sorted(Path(__file__).with_name("migrations").glob("*.sql"))
-    db = sqlite3.connect(path, timeout=10)
-    db.row_factory = sqlite3.Row
-    try:
-        db.execute("PRAGMA foreign_keys = ON")
-        db.execute("PRAGMA busy_timeout = 10000")
-        if str(path) != ":memory:":
-            db.execute("PRAGMA journal_mode = WAL")
-            db.execute("PRAGMA synchronous = NORMAL")
-        with db:
-            db.execute("BEGIN IMMEDIATE")
-            version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version > len(schemas):
-            raise RuntimeError(f"Unsupported database version {version}")
-        for number, schema in enumerate(schemas[version:], start=version + 1):
-            if schema.name.startswith("008_"):
-                with db:
-                    report = _reconcile_legacy_admins_report(db)
-                    _LOG.info(
-                        "SQLite migration 008 reconciliation: zero_admin=%d single_admin=%d multi_admin=%d",
-                        len(report["zero_admin_tenants"]),
-                        len(report["single_admin_tenants"]),
-                        len(report["multi_admin_tenants"]),
-                    )
-                    if report["multi_admin_tenants"]:
-                        details = "; ".join(
-                            f"{m['tenant_name']} ({m['tenant_id']}): {m['admin_count']} admins {m['usernames']}"
-                            for m in report["multi_admin_tenants"]
-                        )
-                        raise RuntimeError(
-                            "Migration 008 aborted: existing tenant(s) have multiple admin accounts. "
-                            f"Resolve manually before upgrading: {details}"
-                        )
-                db.execute("PRAGMA foreign_keys = OFF")
-            try:
-                with db:
-                    db.execute("BEGIN IMMEDIATE")
-                    statement = ""
-                    for line in schema.read_text().splitlines(keepends=True):
-                        statement += line
-                        if sqlite3.complete_statement(statement):
-                            db.execute(statement)
-                            statement = ""
-                    if statement.strip():
-                        raise RuntimeError(f"Incomplete migration {schema.name}")
-                    db.execute(f"PRAGMA user_version = {number}")
-            finally:
-                if schema.name.startswith("008_"):
-                    db.execute("PRAGMA foreign_keys = ON")
-                    fk_violations = db.execute("PRAGMA foreign_key_check").fetchall()
-                    if fk_violations:
-                        raise RuntimeError("Foreign key integrity check failed after migration 008")
-    finally:
-        db.close()
+def migrate(url: str):
+    pg_url = _require_postgres_url(url)
+    with connect(pg_url) as db:
+        version = db.execute("SELECT version_num FROM alembic_version").fetchone()
+        if not version or version[0] != LATEST_PG_REVISION:
+            raise RuntimeError("Run alembic upgrade head before starting")
 
 
 def bump_corpus_version(db, tenant_id: str) -> int:
     """Atomically increment monotonic per-tenant corpus_version inside an active transaction."""
-    if isinstance(db, sqlite3.Connection):
-        db.execute(
-            "UPDATE tenants SET corpus_version = corpus_version + 1 WHERE id = ?",
-            (tenant_id,),
-        )
-        row = db.execute("SELECT corpus_version FROM tenants WHERE id = ?", (tenant_id,)).fetchone()
-        return int(row[0]) if row else 0
     row = db.execute("SELECT qa_bump_corpus_version(?)", (tenant_id,)).fetchone()
     return int(row[0]) if row else 0
 
@@ -210,13 +136,13 @@ def get_corpus_version(db, tenant_id: str) -> int:
         return 0
 
 
-def digest(key):
+def digest(key: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
 
 
-def create_tenant(path, name):
+def create_tenant(url: str, name: str) -> str:
     key = secrets.token_urlsafe(32)
-    with connect(path) as db:
+    with connect(url) as db:
         db.execute(
             "INSERT INTO tenants(id, name, key_hash) VALUES (?, ?, ?)",
             (str(uuid4()), name.strip(), digest(key)),
@@ -224,14 +150,14 @@ def create_tenant(path, name):
     return key
 
 
-def bootstrap_platform_owner(path, username: str, password_hash: str) -> dict:
+def bootstrap_platform_owner(url: str, username: str, password_hash: str) -> dict:
     """Idempotently create the single platform system_owner or raise if already bootstrapped."""
     clean_username = username.strip()
     if not clean_username:
         raise ValueError("Platform owner username is required")
     now = int(time.time())
     owner_id = str(uuid4())
-    with connect(path, isolation_level="IMMEDIATE") as db:
+    with connect(url) as db:
         existing = db.execute("SELECT id, username, status, created_at FROM platform_accounts").fetchone()
         if existing:
             raise RuntimeError(f"Platform system_owner already exists (username={existing['username']})")

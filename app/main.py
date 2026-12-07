@@ -8,7 +8,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.api import install
 from app.db import bump_corpus_version, connect, database_path, load_project_dotenv, migrate
-from app.extraction import Source
+from app.embeddings import verify_embedding_dimension
+from app.extraction import PipelineError, Source
 from app.usage_accounting import invalidate_ask_cache
 
 
@@ -37,12 +38,13 @@ def create_app(path=None, *, settings=None, provider=None, index=None):
     @asynccontextmanager
     async def lifespan(app):
         migrate(path)
+        if os.getenv("QA_VERIFY_EMBEDDINGS_AT_STARTUP", "1") == "1" and "PYTEST_CURRENT_TEST" not in os.environ:
+            verify_embedding_dimension(api.state.embedding_provider, api.state.settings)
         try:
             yield
         finally:
-            if isinstance(path,str) and path.startswith("postgresql+psycopg://"):
-                from app.postgres import engine
-                engine(path).dispose()
+            from app.postgres import engine
+            engine(path).dispose()
             from app.infrastructure import close_redis_client
             close_redis_client()
 
@@ -91,7 +93,7 @@ def create_app(path=None, *, settings=None, provider=None, index=None):
     ingest_service = install(api, path, tenant, settings, provider, index)
 
     @api.get("/health")
-    def health():
+    def health(verify_embeddings: bool = Query(default=False)):
         with connect(path) as db:
             db.execute("SELECT 1").fetchone()
         from app.infrastructure import client
@@ -101,6 +103,18 @@ def create_app(path=None, *, settings=None, provider=None, index=None):
                 store.ping()
         except RedisError:
             raise HTTPException(503,"Redis unavailable") from None
+        if verify_embeddings:
+            try:
+                dim = verify_embedding_dimension(api.state.embedding_provider, api.state.settings)
+            except PipelineError as exc:
+                raise HTTPException(exc.status, str(exc)) from None
+            return {
+                "status": "ok",
+                "database": "postgresql",
+                "vector_backend": api.state.settings.vector_backend,
+                "embedding_model": api.state.settings.model,
+                "embedding_dimension": dim,
+            }
         return {"status": "ok"}
 
     @api.post("/v1/documents", response_model=Document, status_code=201)
@@ -195,4 +209,13 @@ def create_app(path=None, *, settings=None, provider=None, index=None):
     return api
 
 
-app = create_app()
+_DEFAULT_APP: FastAPI | None = None
+
+
+def __getattr__(name: str):
+    global _DEFAULT_APP
+    if name == "app":
+        if _DEFAULT_APP is None:
+            _DEFAULT_APP = create_app()
+        return _DEFAULT_APP
+    raise AttributeError(name)

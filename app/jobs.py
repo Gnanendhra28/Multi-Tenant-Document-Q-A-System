@@ -4,7 +4,6 @@ import logging
 import os
 from pathlib import Path
 import signal
-import sqlite3
 import threading
 import time
 import traceback
@@ -19,10 +18,8 @@ MAX_ATTEMPTS = 3
 
 
 def _is_storage_error(exc: BaseException) -> bool:
-    if isinstance(exc, sqlite3.Error):
-        return True
     mod = getattr(type(exc), "__module__", "")
-    return mod.startswith("psycopg")
+    return mod.startswith("psycopg") or mod.startswith("sqlalchemy")
 
 
 def _safe_trace_frames(exc: BaseException) -> str:
@@ -116,32 +113,12 @@ def _finalize_job(path, *, status: str, doc: str | None, failure: str | None, jo
 
 def process_one(path, ingestion):
     now = int(time.time())
-    is_pg = isinstance(path, str) and path.startswith("postgresql+psycopg://")
     with connect(path) as db:
-        if is_pg:
-            row = db.execute("SELECT * FROM qa_claim_job(?)", (now,)).fetchone()
-            if not row:
-                return False
-            job = dict(row)
-            was_stale = False
-        else:
-            db.execute("BEGIN IMMEDIATE")
-            row = db.execute(
-                """SELECT j.* FROM jobs j
-                   JOIN tenants t ON t.id = j.tenant_id
-                   WHERE t.status = 'active'
-                     AND (j.status='pending' OR (j.status='processing' AND j.lease<?))
-                   ORDER BY j.attempts, j.id LIMIT 1""",
-                (now,),
-            ).fetchone()
-            if not row:
-                return False
-            was_stale = row["status"] == "processing"
-            job = dict(row)
-            db.execute(
-                "UPDATE jobs SET status='processing',lease=?,attempts=attempts+1 WHERE id=? AND tenant_id=?",
-                (now + LEASE_SECONDS, job["id"], job["tenant_id"]),
-            )
+        row = db.execute("SELECT * FROM qa_claim_job(?)", (now,)).fetchone()
+        if not row:
+            return False
+        job = dict(row)
+        was_stale = int(job["attempts"]) > 0 and job.get("failure") is None
     tenant = job["tenant_id"]
     attempt_num = int(job["attempts"]) + 1
     token = correlation.set(job["correlation"])
@@ -355,14 +332,14 @@ def main():
     load_project_dotenv()
 
     from app.settings import validate_runtime_environment
-    from app.embeddings import LocalEncoder, OllamaEncoder
+    from app.embeddings import create_embedding_provider, verify_embedding_dimension
     from app.ingestion import Ingestion
-    from app.retrieval import SQLiteIndex
+    from app.retrieval import create_vector_index
 
     settings = validate_runtime_environment()
     path = database_path()
     poll_seconds = max(0.05, float(os.environ.get("QA_WORKER_POLL_SECONDS", "0.2")))
-    db_backend = "postgresql" if isinstance(path, str) and path.startswith("postgresql+psycopg://") else "sqlite"
+    db_backend = "postgresql"
 
     stop_event = threading.Event()
     shutdown_reason = "requested"
@@ -403,8 +380,11 @@ def main():
         event("worker_shutdown", reason=shutdown_reason)
         return
 
-    encoder = LocalEncoder(settings) if settings.provider == "local" else OllamaEncoder(settings)
-    ingestion = Ingestion(path, encoder, settings, SQLiteIndex())
+    encoder = create_embedding_provider(settings)
+    if os.getenv("QA_VERIFY_EMBEDDINGS_AT_STARTUP", "1") == "1":
+        verify_embedding_dimension(encoder, settings)
+    vector_index = create_vector_index(path, settings)
+    ingestion = Ingestion(path, encoder, settings, vector_index)
     try:
         run_worker(path, ingestion, poll_seconds=poll_seconds, stop_event=stop_event)
     finally:

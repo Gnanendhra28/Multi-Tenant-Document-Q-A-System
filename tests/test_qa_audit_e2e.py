@@ -5,11 +5,11 @@ import asyncio
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
-import sqlite3
 import zipfile
 
 from docx import Document as DocxDocument
 import httpx
+import psycopg
 from pptx import Presentation as PptxPresentation
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
@@ -17,12 +17,12 @@ from redis import RedisError
 
 from app.auth import hasher
 from app.db import bootstrap_platform_owner, connect, migrate
-from app.embeddings import LocalEncoder
+from app.embeddings import OllamaEncoder
 from app.infrastructure import client_ip_digest, limit, limit_auth, reset_auth_rate_limits, usage
 from app.ingestion import Ingestion
 from app.jobs import _write_redis_heartbeat, process_one
 from app.main import create_app
-from app.retrieval import SQLiteIndex
+from app.retrieval import PgVectorIndex
 from app.settings import Settings
 
 
@@ -69,18 +69,18 @@ def _pptx_bytes(slides: list[tuple[str, str]]) -> bytes:
     return buf.getvalue()
 
 
-def test_phase9_full_18_step_e2e_three_company_lifecycle(tmp_path, monkeypatch):
+def test_phase9_full_18_step_e2e_three_company_lifecycle(pg_db, monkeypatch):
     monkeypatch.setenv("QA_LLM_PROVIDER", "mock")
     monkeypatch.setenv("QA_ASK_CACHE", "1")
     reset_auth_rate_limits()
 
-    db_path = tmp_path / "phase9_e2e.db"
-    migrate(db_path)
-    bootstrap_platform_owner(db_path, "system.owner", hasher.hash("SystemOwnerPass!2026"))
+    db_path = pg_db.url
+    migrate(pg_db.migrator_url)
+    bootstrap_platform_owner(pg_db.migrator_url, "system.owner", hasher.hash("SystemOwnerPass!2026"))
 
     settings = Settings(chunk_size=700, overlap=80, contextual_retrieval=True)
-    enc = LocalEncoder(settings)
-    idx = SQLiteIndex()
+    enc = OllamaEncoder(settings)
+    idx = PgVectorIndex(settings.dimension)
     ing = Ingestion(db_path, enc, settings, idx)
     app = create_app(db_path, settings=settings, provider=enc, index=idx)
 
@@ -331,14 +331,14 @@ def test_phase9_full_18_step_e2e_three_company_lifecycle(tmp_path, monkeypatch):
     asyncio.run(exercise())
 
 
-def test_redis_rate_limiting_caching_heartbeat_and_outage(tmp_path, monkeypatch):
+def test_redis_rate_limiting_caching_heartbeat_and_outage(pg_db, monkeypatch):
     from fastapi import HTTPException
 
-    db_path = tmp_path / "redis_qa.db"
-    migrate(db_path)
+    db_path = pg_db.url
+    migrate(pg_db.migrator_url)
     from app.db import create_tenant
-    create_tenant(db_path, "RedisCo")
-    with connect(db_path) as db:
+    create_tenant(pg_db.migrator_url, "RedisCo")
+    with connect(pg_db.migrator_url) as db:
         tid = db.execute("SELECT id FROM tenants WHERE name='RedisCo'").fetchone()[0]
 
     class FakeRedis:
@@ -401,23 +401,23 @@ def test_redis_rate_limiting_caching_heartbeat_and_outage(tmp_path, monkeypatch)
     assert _write_redis_heartbeat(20) == "unavailable"
 
 
-def test_database_fk_uniqueness_rollback_and_orphan_guards(tmp_path):
-    db_path = tmp_path / "integrity.db"
-    migrate(db_path)
+def test_database_fk_uniqueness_rollback_and_orphan_guards(pg_db):
+    db_path = pg_db.url
+    migrate(pg_db.migrator_url)
     from app.db import create_tenant
-    create_tenant(db_path, "IntegrityCo")
-    with connect(db_path) as db:
+    create_tenant(pg_db.migrator_url, "IntegrityCo")
+    with connect(pg_db.migrator_url) as db:
         tid = db.execute("SELECT id FROM tenants WHERE name='IntegrityCo'").fetchone()[0]
 
     settings = Settings()
-    ing = Ingestion(db_path, LocalEncoder(settings), settings, SQLiteIndex())
+    ing = Ingestion(db_path, OllamaEncoder(settings), settings, PgVectorIndex(settings.dimension))
 
-    class FailingIndex(SQLiteIndex):
+    class FailingIndex(PgVectorIndex):
         def write(self, db, tenant, doc, passages, vectors):
             super().write(db, tenant, doc, passages, vectors)
             raise RuntimeError("simulated disk full during indexing")
 
-    bad_ing = Ingestion(db_path, LocalEncoder(settings), settings, FailingIndex())
+    bad_ing = Ingestion(db_path, OllamaEncoder(settings), settings, FailingIndex(settings.dimension))
     try:
         bad_ing.upload(tid, "rollback.txt", "text/plain", b"Transactional rollback check payload.")
         raise AssertionError("Expected RuntimeError")
@@ -425,19 +425,18 @@ def test_database_fk_uniqueness_rollback_and_orphan_guards(tmp_path):
         pass
 
     # Verify zero orphaned documents, chunks, ingestion rows, passages, or postings
-    with connect(db_path) as db:
+    with connect(db_path, tenant_id=tid) as db:
         assert db.execute("SELECT count(*) FROM documents WHERE tenant_id=?", (tid,)).fetchone()[0] == 0
         assert db.execute("SELECT count(*) FROM chunks WHERE tenant_id=?", (tid,)).fetchone()[0] == 0
         assert db.execute("SELECT count(*) FROM ingestion WHERE tenant_id=?", (tid,)).fetchone()[0] == 0
         assert db.execute("SELECT count(*) FROM passages WHERE tenant_id=?", (tid,)).fetchone()[0] == 0
         assert db.execute("SELECT count(*) FROM postings WHERE tenant_id=?", (tid,)).fetchone()[0] == 0
-        assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
 
         # Foreign-key violation prevented cleanly
         try:
             db.execute("INSERT INTO chunks VALUES (?, 'nonexistent-doc', 0, 'orphan')", (tid,))
             raise AssertionError("Expected IntegrityError for orphan chunk")
-        except sqlite3.IntegrityError:
+        except psycopg.IntegrityError:
             pass
 
     # Healthy retry succeeds cleanly after failed rollback

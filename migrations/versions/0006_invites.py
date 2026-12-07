@@ -1,5 +1,4 @@
 """Add tenant-scoped single-use onboarding invites with PostgreSQL RLS and atomic acceptance."""
-from pathlib import Path
 from alembic import op
 
 revision = "0006_invites"
@@ -7,10 +6,22 @@ down_revision = "0005_rls_hardening"
 
 
 def upgrade():
-    path = Path(__file__).resolve().parents[2] / "app/migrations/006_invites.sql"
-    for statement in path.read_text().split(";"):
-        if statement.strip():
-            op.execute(statement)
+    op.execute(
+        """
+        CREATE TABLE invites (
+            digest TEXT PRIMARY KEY,
+            id TEXT NOT NULL UNIQUE,
+            tenant_id TEXT NOT NULL REFERENCES tenants(id),
+            role TEXT NOT NULL CHECK(role IN ('member','reader')),
+            created_by TEXT NOT NULL,
+            created_at BIGINT NOT NULL,
+            expires BIGINT NOT NULL,
+            used_at BIGINT,
+            used_by TEXT
+        )
+        """
+    )
+    op.execute("CREATE INDEX invites_tenant ON invites(tenant_id, expires)")
 
     op.execute("ALTER TABLE invites ENABLE ROW LEVEL SECURITY")
     op.execute("ALTER TABLE invites FORCE ROW LEVEL SECURITY")

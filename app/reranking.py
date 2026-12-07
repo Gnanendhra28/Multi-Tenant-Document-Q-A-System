@@ -11,8 +11,15 @@ import sys
 from time import perf_counter
 from typing import Protocol
 
+from app.embeddings import tokens
 from app.events import event
-from app.query_transform import ACRONYMS, INJECTION_GUARD, SYNONYMS, content_tokens
+from app.query_transform import ACRONYMS, INJECTION_GUARD, QUERY_STOP, SYNONYMS, content_tokens
+
+
+def _split_atomic_tokens(text: str, *, drop_stop: bool = False) -> list[str]:
+    """Tokenize into clean alphanumeric units so snake_case/hyphenated fields match natural language."""
+    parts = [t for t in re.findall(r"[^\W_]+", text.casefold()) if len(t) > 1 or t.isdigit()]
+    return [t for t in parts if t not in QUERY_STOP] if drop_stop else parts
 
 
 def _sigmoid(x: float) -> float:
@@ -85,10 +92,11 @@ class LexicalCrossEncoderReranker:
         self.model = model
 
     def score(self, query: str, hits: list[dict]) -> list[float]:
-        q_tokens = content_tokens(query)
-        q_stems = {_stem(t) for t in q_tokens}
+        q_raw_tokens = content_tokens(query)
+        q_tokens = _split_atomic_tokens(query, drop_stop=True) or q_raw_tokens
+        q_stems = {_stem(t) for t in q_tokens} | {_stem(t) for t in q_raw_tokens}
         expanded_stems = set(q_stems)
-        for tok in q_tokens:
+        for tok in q_tokens + q_raw_tokens:
             for exp_dict in (ACRONYMS, SYNONYMS):
                 if tok in exp_dict:
                     for exp in exp_dict[tok].split():
@@ -101,10 +109,11 @@ class LexicalCrossEncoderReranker:
             title = hit.get("title", "")
             meta = hit.get("metadata") or {}
             meta_text = " ".join(str(v) for v in meta.values()) if isinstance(meta, dict) else ""
-            doc_tokens = re.findall(r"[a-zA-Z0-9_-]+", text.casefold())
+            doc_tokens = _split_atomic_tokens(text)
+            doc_compounds = tokens(text)
             doc_stems = [_stem(t) for t in doc_tokens]
-            doc_stem_set = set(doc_stems)
-            title_stems = {_stem(t) for t in re.findall(r"[a-zA-Z0-9_-]+", f"{title} {meta_text}".casefold())}
+            doc_stem_set = set(doc_stems) | {_stem(t) for t in doc_compounds}
+            title_stems = {_stem(t) for t in tokens(f"{title} {meta_text}")}
 
             if not expanded_stems:
                 scores.append(0.5)
@@ -131,7 +140,7 @@ class LexicalCrossEncoderReranker:
             norm_q = " ".join(re.findall(r"[a-z0-9]+", query.casefold()))
             norm_t = " ".join(doc_tokens)
             phrase_bonus = 1.2 if len(norm_q) >= 8 and norm_q in norm_t else 0.0
-            short_cover_penalty = 0.6 if len(doc_tokens) < 45 and exact_cov > 0.0 else 0.0
+            short_cover_penalty = 0.6 if len(doc_tokens) < 20 and 0.0 < exact_cov < 0.5 else 0.0
             raw_logit = (3.0 * exact_cov) + (1.6 * exp_cov) + (1.2 * bigram_cov) + (0.8 * proximity) + (0.6 * title_cov) + phrase_bonus - (2.5 * injection_penalty) - toc_penalty - short_cover_penalty - 1.5
             scores.append(round(_sigmoid(raw_logit), 6))
         return scores

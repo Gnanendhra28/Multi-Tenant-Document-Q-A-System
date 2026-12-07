@@ -8,9 +8,7 @@ from io import BytesIO
 import json
 import math
 import os
-from pathlib import Path
 import resource
-from tempfile import TemporaryDirectory
 from time import perf_counter, process_time
 from uuid import uuid4
 
@@ -18,15 +16,17 @@ import httpx
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
-from app.db import connect, create_tenant, migrate
-from app.embeddings import LocalEncoder
+from app.auth import digest
+from app.db import connect, create_tenant
+from app.embeddings import OllamaEncoder
 from app.extraction import PipelineError
 from app.ingestion import Ingestion
 from app.jobs import process_one
 from app.main import create_app
 from app.refinement import Refinement
-from app.retrieval import SQLiteIndex
+from app.retrieval import PgVectorIndex
 from app.settings import Settings
+from evaluation._pg_eval import pg_eval_env
 
 
 def _percentile(values: list[float], q: float) -> float:
@@ -72,14 +72,28 @@ def build_pdf(pages: int, words_per_page: int = 40, *, title: str = "Policy", in
 
 
 async def run_load_level(concurrency: int, total_requests_per_stage: int = 20, num_tenants: int = 3) -> dict:
-    with TemporaryDirectory() as tmp:
-        path = Path(tmp) / f"load_{concurrency}.db"
-        migrate(path)
-        tokens = [create_tenant(path, f"tenant-{i}-{uuid4()}") for i in range(num_tenants)]
+    with pg_eval_env() as env:
+        tokens = []
+        for i in range(num_tenants):
+            tname = f"tenant-{i}-{uuid4()}"
+            create_tenant(env.migrator_url, tname)
+            tok = f"load-{i}-{uuid4()}"
+            with connect(env.migrator_url) as db:
+                tid = db.execute("SELECT id FROM tenants WHERE name=?", (tname,)).fetchone()[0]
+                acct_id = str(uuid4())
+                db.execute(
+                    "INSERT INTO accounts(id, tenant_id, username, password_hash, role, status, must_change_password) VALUES (?,?,?,?,?,?,0)",
+                    (acct_id, tid, f"load-{i}-{uuid4().hex[:8]}", "unused", "company_admin", "active"),
+                )
+                db.execute(
+                    "INSERT INTO sessions(digest, tenant_id, account_id, expires) VALUES (?,?,?,?)",
+                    (digest(tok), tid, acct_id, 2_000_000_000),
+                )
+            tokens.append(tok)
         headers_list = [{"Authorization": f"Bearer {tok}"} for tok in tokens]
-        settings = Settings()
-        ingestion = Ingestion(path, LocalEncoder(settings), settings, SQLiteIndex())
-        app = create_app(path)
+        settings = Settings(ollama_url=env.ollama_url)
+        ingestion = Ingestion(env.runtime_url, OllamaEncoder(settings), settings, PgVectorIndex(settings.dimension))
+        app = create_app(env.runtime_url)
 
         timings: dict[str, list[float]] = defaultdict(list)
         errors = 0
@@ -105,7 +119,7 @@ async def run_load_level(concurrency: int, total_requests_per_stage: int = 20, n
             queue_depth_before = num_tenants * 4
             w0 = perf_counter()
             drained = 0
-            while process_one(path, ingestion):
+            while process_one(env.runtime_url, ingestion):
                 drained += 1
             worker_elapsed = perf_counter() - w0
 
@@ -158,15 +172,13 @@ def run_pdf_benchmarks() -> list[dict]:
         ("injection_unusual_meta", lambda: build_pdf(2, 30, title="Injected_" + "X" * 100, inject=True), 201),
     ]
     results = []
-    with TemporaryDirectory() as tmp:
-        path = Path(tmp) / "pdf_bench.db"
-        migrate(path)
-        create_tenant(path, "PdfBenchTenant")
-        with connect(path) as db:
+    with pg_eval_env() as env:
+        create_tenant(env.migrator_url, "PdfBenchTenant")
+        with connect(env.migrator_url) as db:
             tenant = db.execute("SELECT id FROM tenants").fetchone()[0]
-        settings = Settings()
-        encoder, index = LocalEncoder(settings), SQLiteIndex()
-        ing = Ingestion(path, encoder, settings, index)
+        settings = Settings(ollama_url=env.ollama_url)
+        encoder, index = OllamaEncoder(settings), PgVectorIndex(settings.dimension)
+        ing = Ingestion(env.runtime_url, encoder, settings, index)
 
         for name, factory, expected_status in cases:
             payload = factory()

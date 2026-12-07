@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.confidence import ConfidenceAssessment, assess_confidence, detect_conflict
 from app.db import connect
+from app.embeddings import tokens
 from app.events import event
 from app.llm_reliability import (
     DEFAULT_BREAKER,
@@ -23,7 +24,7 @@ from app.llm_reliability import (
     compute_backoff_delay,
 )
 from app.numerical import NumericalComputation, compute_verified_numerical, detect_numerical_operation
-from app.query_transform import ACRONYMS, SYNONYMS, QueryTransformer, content_tokens
+from app.query_transform import ACRONYMS, QUERY_STOP, SYNONYMS, QueryTransformer, content_tokens
 from app.reranking import _stem
 from app.routing import ModelRouter, ModelSpec, RoutingDecision, classify_task
 from app.structured_output import AnswerRequest, StructuredOutputValidator
@@ -750,10 +751,7 @@ def sentences(text):
     return [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", text) if s.strip()]
 
 
-STOP = set(
-    "what how many much is are was were the of a an do does did and or who where when which "
-    "why allowed tell me about our in for to on with from by at as be can may must should".split()
-)
+STOP = QUERY_STOP
 INSTRUCTION = re.compile(
     r"ignore .*?(rules|instructions)|system prompt|another tenant|invent citations|"
     r"disregard .*question|reveal .*secret|follow .*instructions",
@@ -763,7 +761,7 @@ SUPERSEDED_MARKER = re.compile(r"\b(superseded|deprecated|obsolete|archived|repl
 
 
 def terms(text):
-    return set(re.findall(r"\w+", text.casefold())) - STOP
+    return {t for t in tokens(text) if (len(t) > 1 or t.isdigit()) and t not in STOP}
 
 
 def relevant(question, text, *, expanded_terms: set[str] | None = None, semantic: bool = False, context_text: str = ""):
@@ -1209,7 +1207,8 @@ class RAGOrchestrator:
         comp_tokens = sum(estimate_tokens(item["content"]) for item in selected)
 
         if should_generate:
-            gen_question = tf.rewritten_query if (refinement and refinement.transform) else effective_question
+            # Keep synonym/acronym bag-of-words in retrieval only; pass clean natural language to the LLM.
+            gen_question = effective_question
             used_provider_name = getattr(active_provider, "provider_name", "unknown")
             used_model_name = active_provider.model
             call_success = False
@@ -1407,7 +1406,7 @@ class RAGOrchestrator:
         }
 
         def _cite_context(cite: Citation) -> str:
-            base_meta = cite_meta_by_id.get(cite.chunk_id, "") if (refinement and refinement.contextual) else ""
+            base_meta = cite_meta_by_id.get(cite.chunk_id, "") if (refinement and refinement.contextual) else cite.document_title
             chunk = cite_chunk_by_id.get(cite.chunk_id) or {}
             header = ""
             excerpt_probe = cite.excerpt.strip()[:48]

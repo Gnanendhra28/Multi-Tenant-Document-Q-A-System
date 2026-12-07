@@ -4,9 +4,7 @@ from __future__ import annotations
 from io import BytesIO
 import json
 import os
-from pathlib import Path
 from statistics import mean
-from tempfile import TemporaryDirectory
 from time import perf_counter
 
 from docx import Document as DocxDocument
@@ -15,13 +13,14 @@ from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from app.answering import RAGOrchestrator, provider_from_environment, terms
-from app.db import connect, create_tenant, migrate
-from app.embeddings import LocalEncoder
+from app.db import connect, create_tenant
+from app.embeddings import OllamaEncoder
 from app.ingestion import Ingestion
 from app.jobs import process_one, submit
 from app.refinement import Refinement
-from app.retrieval import Retrieval, SQLiteIndex
+from app.retrieval import PgVectorIndex, Retrieval
 from app.settings import CALIBRATED_PRODUCTION_CONFIDENCE_THRESHOLD, Settings
+from evaluation._pg_eval import pg_eval_env
 from evaluation.framework import ndcg_at_k, percentile
 from evaluation.run import metrics as retrieval_metrics
 
@@ -167,36 +166,34 @@ def run_live_ollama_evaluation() -> dict:
     os.environ.setdefault("QA_CONFIDENCE_THRESHOLD", str(CALIBRATED_PRODUCTION_CONFIDENCE_THRESHOLD))
 
     pack = _build_company_pack()
-    with TemporaryDirectory() as tmp:
-        db_path = Path(tmp) / "live_ollama_eval.db"
-        migrate(db_path)
-
+    with pg_eval_env(live_ollama=True) as env:
         settings = Settings(
             chunk_size=700,
             overlap=80,
             contextual_retrieval=True,
+            ollama_url=env.ollama_url,
             confidence_threshold=float(os.environ["QA_CONFIDENCE_THRESHOLD"]),
         )
-        enc = LocalEncoder(settings)
-        idx = SQLiteIndex()
-        ing = Ingestion(db_path, enc, settings, idx)
+        enc = OllamaEncoder(settings)
+        idx = PgVectorIndex(settings.dimension)
+        ing = Ingestion(env.runtime_url, enc, settings, idx)
 
         tenant_ids: dict[str, str] = {}
         submitted = 0
         for cname, spec in pack.items():
-            create_tenant(db_path, cname)
-            with connect(db_path) as db:
+            create_tenant(env.migrator_url, cname)
+            with connect(env.migrator_url) as db:
                 tid = db.execute("SELECT id FROM tenants WHERE name=?", (cname,)).fetchone()[0]
             tenant_ids[cname] = tid
             for fname, mime, payload in spec["files"]:
-                submit(db_path, tid, fname, mime, payload)
+                submit(env.runtime_url, tid, fname, mime, payload)
                 submitted += 1
 
         completed = 0
-        while process_one(db_path, ing):
+        while process_one(env.runtime_url, ing):
             completed += 1
 
-        ret = Retrieval(db_path, enc, settings, idx)
+        ret = Retrieval(env.runtime_url, enc, settings, idx)
         provider = provider_from_environment()
         rag = RAGOrchestrator(ret, provider)
         ref = Refinement(

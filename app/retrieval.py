@@ -1,13 +1,12 @@
 from collections import Counter
-import heapq
 import json
 import math
-import struct
 from typing import Any, Protocol
 
 from app.db import connect
 from app.embeddings import embed_batches, has_searchable_tokens, tokens
 from app.events import event, timer
+from app.models import format_pgvector
 from app.query_transform import QueryTransformer, content_tokens
 from app.refinement import Refinement
 from app.reranking import rerank_hits
@@ -42,19 +41,41 @@ class VectorStore(Protocol):
     ) -> list[tuple[str, float]]: ...
 
 
-class SQLiteIndex:
+class PgVectorIndex:
+    """PostgreSQL pgvector HNSW storage and cosine similarity retrieval backend."""
+
+    def __init__(self, dimension: int = 768, *, ef_search: int = 64, iterative_scan: str = "relaxed_order"):
+        self.dimension = int(dimension)
+        self.ef_search = max(1, int(ef_search))
+        self.iterative_scan = iterative_scan
+
     def write(self, db, tenant, doc, passages, vectors):
         for pos, (p, vector) in enumerate(zip(passages, vectors, strict=True)):
+            if len(vector) != self.dimension:
+                raise ValueError(f"Expected {self.dimension}-d vector for pgvector storage, got {len(vector)}")
             counts = Counter(tokens(getattr(p, "index_text", None) or p.content))
-            packed = struct.pack(f"<{len(vector)}f", *vector)
+            vec_literal = format_pgvector(vector)
             db.execute(
-                "INSERT INTO passages VALUES (?,?,?,?,?,?,?,?,?,?)",
-                (tenant, p.id, doc, pos, p.page, p.start, p.end, p.content, sum(counts.values()), packed),
+                """
+                INSERT INTO passages (
+                    tenant_id, id, document_id, position, page,
+                    start_offset, end_offset, content, token_count, vector
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS vector))
+                """,
+                (tenant, p.id, doc, pos, p.page, p.start, p.end, p.content, sum(counts.values()), vec_literal),
             )
             db.executemany(
-                "INSERT INTO postings VALUES (?,?,?,?)",
+                "INSERT INTO postings (tenant_id, term, passage_id, frequency) VALUES (?, ?, ?, ?)",
                 ((tenant, term, p.id, freq) for term, freq in counts.items()),
             )
+
+    def _configure_hnsw_session(self, db: Any) -> None:
+        db.execute(f"SET LOCAL hnsw.ef_search = {self.ef_search}")
+        if self.iterative_scan in ("relaxed_order", "strict_order"):
+            row = db.execute("SELECT current_setting('hnsw.iterative_scan', true)").fetchone()
+            if row and row[0] is not None:
+                db.execute(f"SET LOCAL hnsw.iterative_scan = {self.iterative_scan}")
 
     def dense(
         self,
@@ -66,21 +87,35 @@ class SQLiteIndex:
         options: Any = None,
         allowed_doc_ids: list[str] | None = None,
     ) -> list[tuple[str, float]]:
+        if len(query_vector) != self.dimension:
+            raise ValueError(f"Expected {self.dimension}-d query vector for pgvector search, got {len(query_vector)}")
+        if allowed_doc_ids is not None and len(allowed_doc_ids) == 0:
+            return []
+        self._configure_hnsw_session(db)
         where, params = scope(options, allowed_doc_ids)
+        vec_literal = format_pgvector(query_vector)
         rows = db.execute(
             f"""
-            SELECT p.id, p.vector FROM passages p JOIN ingestion i USING(tenant_id, document_id)
-            WHERE p.tenant_id=? AND i.model=? {where}
-        """,
-            (tenant, model, *params),
-        )
+            SELECT p.id, (1.0 - (p.vector <=> CAST(? AS vector))) AS similarity
+            FROM passages p
+            JOIN ingestion i ON i.tenant_id = p.tenant_id AND i.document_id = p.document_id
+            WHERE p.tenant_id = ? AND i.model = ? {where}
+            ORDER BY p.vector <=> CAST(? AS vector) ASC
+            LIMIT ?
+            """,
+            (vec_literal, tenant, model, *params, vec_literal, max(1, int(limit))),
+        ).fetchall()
+        hits = [(str(row["id"]), float(row["similarity"])) for row in rows]
+        hits.sort(key=lambda item: (-item[1], item[0]))
+        return hits
 
-        def scored():
-            for row in rows:
-                vector = struct.unpack(f"<{len(query_vector)}f", row["vector"])
-                yield row["id"], sum(x * y for x, y in zip(vector, query_vector))
 
-        return heapq.nsmallest(limit, scored(), key=lambda item: (-item[1], item[0]))
+def create_vector_index(path: Any, settings: Any) -> VectorStore:
+    if not (isinstance(path, str) and path.startswith("postgresql+psycopg://")):
+        raise RuntimeError("pgvector storage requires a postgresql+psycopg:// QA_DATABASE_URL")
+    if getattr(settings, "vector_backend", "pgvector") != "pgvector":
+        raise RuntimeError("QA_VECTOR_BACKEND=pgvector is required")
+    return PgVectorIndex(dimension=settings.dimension)
 
 
 def bm25(db, tenant, query, limit, options=None, allowed_doc_ids=None):
@@ -108,7 +143,7 @@ def bm25(db, tenant, query, limit, options=None, allowed_doc_ids=None):
     for pid, freq, length, df in rows:
         idf = math.log1p((total - df + 0.5) / (df + 0.5))
         scores[pid] += idf * freq * 2.2 / (freq + 1.2 * (0.25 + 0.75 * length / average))
-    return heapq.nsmallest(limit, scores.items(), key=lambda item: (-item[1], item[0]))
+    return sorted(scores.items(), key=lambda item: (-item[1], item[0]))[:limit]
 
 
 def rank(lists, method, k, rrf_k, weights=None):
@@ -294,9 +329,6 @@ class Retrieval:
             min_typo_conf = getattr(self.settings, "typo_confidence_threshold", 0.78)
 
             with connect(self.path, tenant_id=tenant, isolation_level="REPEATABLE READ") as db:
-                if not (isinstance(self.path, str) and self.path.startswith("postgresql+psycopg://")):
-                    db.execute("BEGIN")
-
                 allowed_doc_ids = None
                 if options.metadata_filters:
                     allowed_doc_ids = _resolve_metadata_doc_ids(db, tenant, options.metadata_filters)

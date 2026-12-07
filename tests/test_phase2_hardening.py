@@ -18,12 +18,12 @@ import pytest
 from app.auth import hasher
 from app.cli import ensure_pg_runtime_role
 from app.db import bootstrap_platform_owner, connect, create_tenant, digest, migrate
-from app.embeddings import LocalEncoder
+from app.embeddings import OllamaEncoder
 from app.ingestion import Ingestion
 from app.jobs import process_one, submit
 from app.main import create_app
 from app.postgres import engine
-from app.retrieval import SQLiteIndex
+from app.retrieval import PgVectorIndex
 from app.settings import Settings
 from evaluation.typo_eval import run_benchmark
 
@@ -104,7 +104,7 @@ def test_ensure_pg_runtime_role_rejects_privileged_or_invalid_roles():
 
 
 @pytest.mark.skipif(not HAS_PG_BINARIES, reason="PostgreSQL 16 binaries not available")
-def test_postgres_compose_runtime_role_provisioning_and_rls_enforcement(monkeypatch):
+def test_postgres_compose_runtime_role_provisioning_and_rls_enforcement(monkeypatch, mock_ollama_url):
     with tempfile.TemporaryDirectory() as tmp:
         pgdata = Path(tmp) / "pgdata"
         port = 55435
@@ -151,9 +151,13 @@ def test_postgres_compose_runtime_role_provisioning_and_rls_enforcement(monkeypa
 
             # Full API + Worker operations using qa_app runtime role with cross-tenant isolation
             monkeypatch.setenv("QA_LLM_PROVIDER", "mock")
+            monkeypatch.setenv("QA_PROVIDER", "ollama")
+            monkeypatch.setenv("QA_OLLAMA_URL", mock_ollama_url)
+            monkeypatch.setenv("QA_DIMENSION", "768")
+            monkeypatch.setenv("QA_VECTOR_BACKEND", "pgvector")
             api = create_app(runtime_url)
-            s = Settings()
-            ing = Ingestion(runtime_url, LocalEncoder(s), s, SQLiteIndex())
+            s = Settings(provider="ollama", ollama_url=mock_ollama_url, dimension=768, vector_backend="pgvector")
+            ing = Ingestion(runtime_url, OllamaEncoder(s), s, PgVectorIndex(dimension=768))
 
             with TestClient(api) as client:
                 ptok = client.post(
@@ -199,13 +203,13 @@ def test_postgres_compose_runtime_role_provisioning_and_rls_enforcement(monkeypa
 # ---------------- DEF-03: CORS Allowed Methods & Origin Isolation ----------------
 
 
-def test_cors_supports_required_methods_and_blocks_untrusted_origins(tmp_path, monkeypatch):
+def test_cors_supports_required_methods_and_blocks_untrusted_origins(pg_db, monkeypatch):
     monkeypatch.setenv("QA_CORS_ORIGINS", "https://app.example.com, https://console.example.com")
     monkeypatch.setenv("QA_LLM_PROVIDER", "mock")
-    db_path = tmp_path / "cors.db"
-    migrate(db_path)
-    create_tenant(db_path, "CorsCo")
-    with connect(db_path) as db:
+    db_path = pg_db.url
+    migrate(pg_db.migrator_url)
+    create_tenant(pg_db.migrator_url, "CorsCo")
+    with connect(pg_db.migrator_url) as db:
         tid = db.execute("SELECT id FROM tenants WHERE name='CorsCo'").fetchone()[0]
         uid = str(uuid4())
         tok = secrets.token_urlsafe(32)
@@ -284,12 +288,12 @@ def test_typo_eval_produces_identical_metrics_across_runs():
 # ---------------- DEF-06: POST /v1/documents Canonical Ingestion ----------------
 
 
-def test_post_v1_documents_indexes_passages_prevents_duplicates_and_rolls_back(tmp_path, monkeypatch):
+def test_post_v1_documents_indexes_passages_prevents_duplicates_and_rolls_back(pg_db, monkeypatch):
     monkeypatch.setenv("QA_LLM_PROVIDER", "mock")
-    db_path = tmp_path / "canonical_docs.db"
-    migrate(db_path)
-    create_tenant(db_path, "CanonicalCo")
-    with connect(db_path) as db:
+    db_path = pg_db.url
+    migrate(pg_db.migrator_url)
+    create_tenant(pg_db.migrator_url, "CanonicalCo")
+    with connect(pg_db.migrator_url) as db:
         tid = db.execute("SELECT id FROM tenants WHERE name='CanonicalCo'").fetchone()[0]
         uid = str(uuid4())
         tok = secrets.token_urlsafe(32)

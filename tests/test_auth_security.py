@@ -24,17 +24,15 @@ def _clean_auth_rate_limiter():
     reset_auth_rate_limits()
 
 
-def _setup(tmp_path: Path):
+def _setup(pg_db):
     import secrets
     from uuid import uuid4
     reset_auth_rate_limits()
-    db_path = tmp_path / "auth_sec.db"
-    migrate(db_path)
-    key_a = create_tenant(db_path, "AcmeSec")
-    key_b = create_tenant(db_path, "BetaSec")
+    key_a = create_tenant(pg_db.migrator_url, "AcmeSec")
+    key_b = create_tenant(pg_db.migrator_url, "BetaSec")
     tok_a = secrets.token_urlsafe(32)
     tok_b = secrets.token_urlsafe(32)
-    with connect(db_path) as db:
+    with connect(pg_db.migrator_url) as db:
         ta = db.execute("SELECT id FROM tenants WHERE name='AcmeSec'").fetchone()[0]
         tb = db.execute("SELECT id FROM tenants WHERE name='BetaSec'").fetchone()[0]
         uid_a, uid_b = str(uuid4()), str(uuid4())
@@ -42,13 +40,13 @@ def _setup(tmp_path: Path):
         db.execute("INSERT INTO accounts(id, tenant_id, username, password_hash, role, status) VALUES (?, ?, 'owner_b', 'h', 'company_admin', 'active')", (uid_b, tb))
         db.execute("INSERT INTO sessions(digest, tenant_id, account_id, expires) VALUES (?, ?, ?, ?)", (digest(tok_a), ta, uid_a, int(time.time()) + 3600))
         db.execute("INSERT INTO sessions(digest, tenant_id, account_id, expires) VALUES (?, ?, ?, ?)", (digest(tok_b), tb, uid_b, int(time.time()) + 3600))
-    api = create_app(db_path)
-    return db_path, tok_a, tok_b, key_a, key_b, api
+    api = create_app(pg_db.url)
+    return pg_db.migrator_url, tok_a, tok_b, key_a, key_b, api
 
 
-def test_account_auth_non_enumeration_disabled_status_and_session_lifecycle(tmp_path, monkeypatch):
+def test_account_auth_non_enumeration_disabled_status_and_session_lifecycle(pg_db, monkeypatch):
     monkeypatch.setenv("QA_AUTH_RATE_LIMIT", "50")
-    db_path, tok_a, tok_b, _key_a, _key_b, api = _setup(tmp_path)
+    db_path, tok_a, tok_b, _key_a, _key_b, api = _setup(pg_db)
 
     async def exercise():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url="http://test") as c:
@@ -116,9 +114,9 @@ def test_account_auth_non_enumeration_disabled_status_and_session_lifecycle(tmp_
     asyncio.run(exercise())
 
 
-def test_tenant_key_exchange_rotation_revocation_and_rbac(tmp_path, monkeypatch):
+def test_tenant_key_exchange_rotation_revocation_and_rbac(pg_db, monkeypatch):
     monkeypatch.setenv("QA_AUTH_RATE_LIMIT", "50")
-    db_path, tok_a, _tok_b, key_a, key_b, api = _setup(tmp_path)
+    db_path, tok_a, _tok_b, key_a, key_b, api = _setup(pg_db)
 
     async def exercise():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url="http://test") as c:
@@ -187,9 +185,9 @@ def test_tenant_key_exchange_rotation_revocation_and_rbac(tmp_path, monkeypatch)
     asyncio.run(exercise())
 
 
-def test_concurrent_invite_consumption_and_escalation_rejection(tmp_path, monkeypatch):
+def test_concurrent_invite_consumption_and_escalation_rejection(pg_db, monkeypatch):
     monkeypatch.setenv("QA_AUTH_RATE_LIMIT", "50")
-    db_path, tok_a, tok_b, _key_a, _key_b, api = _setup(tmp_path)
+    db_path, tok_a, tok_b, _key_a, _key_b, api = _setup(pg_db)
 
     async def setup_and_check_tampering():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url="http://test") as c:
@@ -256,10 +254,10 @@ def test_concurrent_invite_consumption_and_escalation_rejection(tmp_path, monkey
     asyncio.run(verify_winner_scope())
 
 
-def test_auth_rate_limiting_blocks_brute_force(tmp_path, monkeypatch):
+def test_auth_rate_limiting_blocks_brute_force(pg_db, monkeypatch):
     monkeypatch.setenv("QA_AUTH_RATE_LIMIT", "3")
     monkeypatch.setenv("QA_ALLOW_TENANT_KEY_RECOVERY", "1")
-    db_path, _tok_a, _tok_b, key_a, _key_b, api = _setup(tmp_path)
+    db_path, _tok_a, _tok_b, key_a, _key_b, api = _setup(pg_db)
 
     async def exercise():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url="http://test") as c:

@@ -25,15 +25,13 @@ class _MandatoryEnv:
 
 
 @pytest.fixture()
-def multi_company_env(tmp_path, monkeypatch):
+def multi_company_env(pg_db, monkeypatch):
     monkeypatch.setenv("QA_LLM_PROVIDER", "mock")
-    db_path = tmp_path / "mandatory_cases.db"
-    migrate(db_path)
 
-    create_tenant(db_path, "CompanyA")
-    create_tenant(db_path, "CompanyB")
+    create_tenant(pg_db.migrator_url, "CompanyA")
+    create_tenant(pg_db.migrator_url, "CompanyB")
 
-    with connect(db_path) as db:
+    with connect(pg_db.migrator_url) as db:
         t_a = str(db.execute("SELECT id FROM tenants WHERE name='CompanyA'").fetchone()[0])
         t_b = str(db.execute("SELECT id FROM tenants WHERE name='CompanyB'").fetchone()[0])
 
@@ -52,7 +50,7 @@ def multi_company_env(tmp_path, monkeypatch):
             )
             tokens[name] = tok
 
-    app = create_app(db_path)
+    app = create_app(pg_db.url)
     hdr_a = {"Authorization": f"Bearer {tokens['a']}"}
     hdr_b = {"Authorization": f"Bearer {tokens['b']}"}
 

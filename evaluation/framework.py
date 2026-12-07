@@ -8,18 +8,18 @@ import math
 from pathlib import Path
 import re
 from statistics import mean
-from tempfile import TemporaryDirectory
 from time import perf_counter
 from uuid import UUID, uuid5
 
 from app.answering import MockLLMProvider, RAGOrchestrator, provider_from_environment, sentences, terms
-from app.db import connect, migrate
-from app.embeddings import LocalEncoder
+from app.db import connect
+from app.embeddings import OllamaEncoder
 from app.extraction import Source
 from app.ingestion import Ingestion
 from app.refinement import Refinement
-from app.retrieval import Retrieval, SQLiteIndex
+from app.retrieval import PgVectorIndex, Retrieval
 from app.settings import Settings
+from evaluation._pg_eval import pg_eval_env
 from evaluation.run import metrics as retrieval_metrics
 
 
@@ -133,20 +133,16 @@ def evaluate_dataset(
     human_rows = []
     by_category: dict[str, list[dict]] = defaultdict(list)
 
-    with TemporaryDirectory() as tmp:
-        path = Path(tmp) / "phase5_eval.db"
-        migrate(path)
+    with pg_eval_env() as env:
         tenant = str(UUID(int=1))
         foreign = str(UUID(int=2))
-        with connect(path) as db:
+        with connect(env.migrator_url) as db:
             db.execute("INSERT INTO tenants(id, name, key_hash) VALUES (?,?,?)", (tenant, "eval-tenant", "disabled-eval"))
             db.execute("INSERT INTO tenants(id, name, key_hash) VALUES (?,?,?)", (foreign, "foreign-tenant", "disabled-foreign"))
 
-        settings = Settings(chunk_size=320, overlap=60)
-        if hasattr(settings, "contextual_retrieval"):
-            settings = Settings(chunk_size=320, overlap=60, contextual_retrieval=contextual_index)
-        encoder, index = LocalEncoder(settings), SQLiteIndex()
-        ingest = Ingestion(path, encoder, settings, index)
+        settings = Settings(chunk_size=320, overlap=60, contextual_retrieval=contextual_index, ollama_url=env.ollama_url)
+        encoder, index = OllamaEncoder(settings), PgVectorIndex(settings.dimension)
+        ingest = Ingestion(env.runtime_url, encoder, settings, index)
 
         for fdoc in dataset.get("foreign_documents", []):
             f_id = str(uuid5(UUID(foreign), fdoc["title"]))
@@ -172,7 +168,7 @@ def evaluate_dataset(
 
         method = mode if mode in ("dense", "bm25", "hybrid") else "hybrid"
         provider = llm_provider or (MockLLMProvider() if evaluation_track == "deterministic" else provider_from_environment())
-        base_retrieval = Retrieval(path, encoder, settings, index)
+        base_retrieval = Retrieval(env.runtime_url, encoder, settings, index)
 
         for case in cases:
             ref = build_refinement(mode, case)

@@ -6,6 +6,7 @@ import math
 import re
 from typing import Literal
 
+from app.embeddings import tokens
 from app.query_transform import ACRONYMS, SYNONYMS, content_tokens
 
 NUMERIC_UNITS = (
@@ -275,16 +276,22 @@ def assess_confidence(
         if max_possible > 0 and non_rerank_contrib > 0:
             rrf_scores.append(min(1.0, non_rerank_contrib / max_possible))
 
-    q_tokens = set(content_tokens(question))
+    q_tokens_raw = set(content_tokens(question))
+    q_tokens = set()
+    for tok in q_tokens_raw:
+        if "_" in tok or "-" in tok:
+            q_tokens.update(p for p in re.split(r"[_-]+", tok) if len(p) > 1 or p.isdigit())
+        else:
+            q_tokens.add(tok)
     exp_tokens = set(q_tokens) | set(expanded_terms or ())
-    for tok in list(q_tokens):
+    for tok in list(q_tokens) + list(q_tokens_raw):
         for mapping in (ACRONYMS, SYNONYMS):
             if tok in mapping:
                 exp_tokens.update(mapping[tok].split())
 
     sel_tokens = set()
     for s in selected:
-        sel_tokens.update(re.findall(r"[a-zA-Z0-9_-]+", s.get("content", "").casefold()))
+        sel_tokens.update(tokens(s.get("content", "")))
     coverage = len(exp_tokens & sel_tokens) / max(1, len(q_tokens)) if q_tokens else 0.0
     coverage = min(1.0, coverage)
 

@@ -91,27 +91,12 @@ class UserUpdate(BaseModel):
         return self
 
 
-def _is_pg(path) -> bool:
-    return isinstance(path, str) and path.startswith("postgresql+psycopg://")
-
-
 def _client_key(request: Request) -> str:
     return client_ip_digest(request)
 
 
-def _record_recovery_audit(db, is_pg: bool, action: str, tenant_id: str, metadata: dict, now: int) -> None:
-    audit_id = str(uuid4())
-    payload = json.dumps(metadata)
-    if is_pg:
-        db.execute("SELECT qa_record_recovery_audit(?, ?, ?, ?, ?)", (audit_id, action, tenant_id, payload, now))
-    else:
-        db.execute(
-            """
-            INSERT INTO platform_audit_logs(id, actor_id, action, target_tenant_id, target_account_id, metadata, created_at)
-            VALUES (?, NULL, ?, ?, NULL, ?, ?)
-            """,
-            (audit_id, action, tenant_id, payload, now),
-        )
+def _record_recovery_audit(db, action: str, tenant_id: str, metadata: dict, now: int) -> None:
+    db.execute("SELECT qa_record_recovery_audit(?, ?, ?, ?, ?)", (str(uuid4()), action, tenant_id, json.dumps(metadata), now))
 
 
 def install_auth(api, path):
@@ -122,59 +107,28 @@ def install_auth(api, path):
             recovery_allowed = tenant_key_recovery_enabled()
             row = None
             with connect(path) as db:
-                if _is_pg(path):
-                    row = db.execute(
-                        "SELECT tenant_id, role, actor, auth_kind, must_change_password FROM qa_auth_session(?, ?)",
-                        (token, now),
+                row = db.execute(
+                    "SELECT tenant_id, role, actor, auth_kind, must_change_password FROM qa_auth_session(?, ?)",
+                    (token, now),
+                ).fetchone()
+                if row and row["auth_kind"] == "tenant_key" and not recovery_allowed:
+                    row = None
+                if not row and recovery_allowed:
+                    rec = db.execute(
+                        "SELECT tenant_id, role, actor FROM qa_auth_recovery_key(?, ?, ?)",
+                        (token, str(uuid4()), now),
                     ).fetchone()
-                    if row and row["auth_kind"] == "tenant_key" and not recovery_allowed:
-                        row = None
-                    if not row and recovery_allowed:
-                        rec = db.execute(
-                            "SELECT tenant_id, role, actor FROM qa_auth_recovery_key(?, ?, ?)",
-                            (token, str(uuid4()), now),
-                        ).fetchone()
-                        if rec:
-                            row = {
-                                "tenant_id": rec["tenant_id"],
-                                "role": rec["role"],
-                                "actor": rec["actor"],
-                                "auth_kind": "tenant_key_raw",
-                                "must_change_password": 0,
-                            }
-                            _record_recovery_audit(
-                                db, True, "tenant_key_raw_auth", rec["tenant_id"], {"route": request.url.path}, now
-                            )
-                else:
-                    row = db.execute(
-                        """SELECT a.tenant_id, a.role, a.id AS actor, 'account' AS auth_kind, a.must_change_password
-                           FROM sessions s
-                           JOIN accounts a ON a.tenant_id=s.tenant_id AND a.id=s.account_id
-                           JOIN tenants t ON t.id=a.tenant_id
-                           WHERE s.digest=? AND s.expires>? AND a.status='active' AND t.status='active'""",
-                        (token, now),
-                    ).fetchone()
-                    if not row and recovery_allowed:
-                        row = db.execute(
-                            """SELECT tks.tenant_id, 'company_admin' AS role, tks.tenant_id AS actor,
-                                      'tenant_key' AS auth_kind, 0 AS must_change_password
-                               FROM tenant_key_sessions tks
-                               JOIN tenants t ON t.id=tks.tenant_id
-                               WHERE tks.digest=? AND tks.expires>? AND t.status='active'""",
-                            (token, now),
-                        ).fetchone()
-                        if not row:
-                            rec = db.execute(
-                                """SELECT id AS tenant_id, 'company_admin' AS role, id AS actor,
-                                          'tenant_key_raw' AS auth_kind, 0 AS must_change_password
-                                   FROM tenants WHERE key_hash=? AND status='active'""",
-                                (token,),
-                            ).fetchone()
-                            if rec:
-                                row = rec
-                                _record_recovery_audit(
-                                    db, False, "tenant_key_raw_auth", rec["tenant_id"], {"route": request.url.path}, now
-                                )
+                    if rec:
+                        row = {
+                            "tenant_id": rec["tenant_id"],
+                            "role": rec["role"],
+                            "actor": rec["actor"],
+                            "auth_kind": "tenant_key_raw",
+                            "must_change_password": 0,
+                        }
+                        _record_recovery_audit(
+                            db, "tenant_key_raw_auth", rec["tenant_id"], {"route": request.url.path}, now
+                        )
             if row:
                 limit(row["tenant_id"], row["actor"])
                 must_change = bool(row["must_change_password"])
@@ -393,18 +347,10 @@ def install_auth(api, path):
         limit_auth("login_ip", ckey)
         limit_auth("login_acct", digest(f"{tenant_name.casefold()}:{username.casefold()}"))
         with connect(path) as db:
-            if _is_pg(path):
-                row = db.execute(
-                    "SELECT id, tenant_id, username, password_hash, role, status, must_change_password FROM qa_auth_login(?, ?)",
-                    (tenant_name, username),
-                ).fetchone()
-            else:
-                row = db.execute(
-                    """SELECT a.id, a.tenant_id, a.username, a.password_hash, a.role, a.status, a.must_change_password
-                       FROM accounts a JOIN tenants t ON t.id=a.tenant_id
-                       WHERE t.name=? AND a.username=? AND t.status='active'""",
-                    (tenant_name, username),
-                ).fetchone()
+            row = db.execute(
+                "SELECT id, tenant_id, username, password_hash, role, status, must_change_password FROM qa_auth_login(?, ?)",
+                (tenant_name, username),
+            ).fetchone()
         try:
             hasher.verify(row["password_hash"] if row else dummy, body.password.get_secret_value())
         except VerifyMismatchError:
@@ -433,92 +379,24 @@ def install_auth(api, path):
         session_digest = digest(session_token)
         audit_id = str(uuid4())
 
-        if _is_pg(path):
-            with connect(path) as db:
-                row = db.execute(
-                    """
-                    SELECT out_status AS status, out_tenant_id AS tenant_id, out_tenant_name AS tenant_name,
-                           out_role AS role, out_actor_id AS actor_id, out_username AS username
-                    FROM qa_redeem_account_token(?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (tok_digest, purpose, pw_hash, session_digest, now, session_expires, audit_id),
-                ).fetchone()
-            if not row or row["status"] != "ok":
-                raise HTTPException(400, "Token is invalid, expired, or already used")
-            return {
-                "access_token": session_token,
-                "token_type": "bearer",
-                "expires_in": 3600,
-                "tenant_name": row["tenant_name"],
-                "role": row["role"],
-                "username": row["username"],
-            }
-
-        with connect(path, isolation_level="IMMEDIATE") as db:
-            rec = db.execute(
+        with connect(path) as db:
+            row = db.execute(
                 """
-                SELECT atok.id, atok.tenant_id, atok.account_id, atok.expires, atok.used_at,
-                       a.role, a.status AS account_status, a.username, t.name AS tenant_name, t.status AS tenant_status
-                FROM account_tokens atok
-                JOIN accounts a ON a.tenant_id=atok.tenant_id AND a.id=atok.account_id
-                JOIN tenants t ON t.id=atok.tenant_id
-                WHERE atok.digest=? AND atok.purpose=?
+                SELECT out_status AS status, out_tenant_id AS tenant_id, out_tenant_name AS tenant_name,
+                       out_role AS role, out_actor_id AS actor_id, out_username AS username
+                FROM qa_redeem_account_token(?, ?, ?, ?, ?, ?, ?)
                 """,
-                (tok_digest, purpose),
+                (tok_digest, purpose, pw_hash, session_digest, now, session_expires, audit_id),
             ).fetchone()
-            if not rec or rec["used_at"] is not None or rec["expires"] <= now or rec["tenant_status"] != "active":
-                raise HTTPException(400, "Token is invalid, expired, or already used")
-            if purpose == "company_admin_activation" and (rec["role"] != "company_admin" or rec["account_status"] == "disabled"):
-                raise HTTPException(400, "Token is invalid, expired, or already used")
-            if purpose == "password_reset" and rec["account_status"] != "active":
-                raise HTTPException(400, "Token is invalid, expired, or already used")
-
-            upd = db.execute(
-                """
-                UPDATE account_tokens SET used_at=? WHERE digest=? AND purpose=? AND used_at IS NULL AND expires>?
-                """,
-                (now, tok_digest, purpose, now),
-            )
-            if not upd.rowcount:
-                raise HTTPException(400, "Token is invalid, expired, or already used")
-
-            db.execute(
-                """
-                UPDATE accounts
-                SET password_hash=?, status='active', must_change_password=0, password_changed_at=?
-                WHERE tenant_id=? AND id=?
-                """,
-                (pw_hash, now, rec["tenant_id"], rec["account_id"]),
-            )
-            db.execute(
-                """
-                UPDATE account_tokens
-                SET used_at=?
-                WHERE tenant_id=? AND account_id=? AND purpose=? AND used_at IS NULL
-                """,
-                (now, rec["tenant_id"], rec["account_id"], purpose),
-            )
-            if purpose == "password_reset":
-                db.execute("DELETE FROM sessions WHERE tenant_id=? AND account_id=?", (rec["tenant_id"], rec["account_id"]))
-            db.execute(
-                "INSERT INTO sessions(digest, tenant_id, account_id, expires) VALUES (?,?,?,?)",
-                (session_digest, rec["tenant_id"], rec["account_id"], session_expires),
-            )
-            if purpose == "company_admin_activation":
-                db.execute(
-                    """
-                    INSERT INTO platform_audit_logs(id, actor_id, action, target_tenant_id, target_account_id, metadata, created_at)
-                    VALUES (?, NULL, 'company_admin_activated', ?, ?, '{"via":"activation_token"}', ?)
-                    """,
-                    (audit_id, rec["tenant_id"], rec["account_id"], now),
-                )
+        if not row or row["status"] != "ok":
+            raise HTTPException(400, "Token is invalid, expired, or already used")
         return {
             "access_token": session_token,
             "token_type": "bearer",
             "expires_in": 3600,
-            "tenant_name": rec["tenant_name"],
-            "role": rec["role"],
-            "username": rec["username"],
+            "tenant_name": row["tenant_name"],
+            "role": row["role"],
+            "username": row["username"],
         }
 
     @api.post("/v1/auth/activate-admin", status_code=200)
@@ -557,37 +435,19 @@ def install_auth(api, path):
         now = int(time.time())
         expires = now + 3600
 
-        if _is_pg(path):
-            with connect(path) as db:
-                row = db.execute(
-                    "SELECT out_tenant_id AS tenant_id, out_tenant_name AS tenant_name FROM qa_exchange_tenant_key(?, ?, ?)",
-                    (key_digest, session_digest, expires),
-                ).fetchone()
-                if not row:
-                    raise HTTPException(401, "Invalid tenant credential")
-                _record_recovery_audit(db, True, "tenant_key_recovery_exchange", row["tenant_id"], {}, now)
-            return {
-                "access_token": session_token,
-                "token_type": "bearer",
-                "expires_in": 3600,
-                "tenant_name": row["tenant_name"],
-                "role": "company_admin",
-            }
-
         with connect(path) as db:
-            t_row = db.execute("SELECT id, name FROM tenants WHERE key_hash=? AND status='active'", (key_digest,)).fetchone()
-            if not t_row:
+            row = db.execute(
+                "SELECT out_tenant_id AS tenant_id, out_tenant_name AS tenant_name FROM qa_exchange_tenant_key(?, ?, ?)",
+                (key_digest, session_digest, expires),
+            ).fetchone()
+            if not row:
                 raise HTTPException(401, "Invalid tenant credential")
-            db.execute(
-                "INSERT INTO tenant_key_sessions(digest, tenant_id, expires) VALUES (?,?,?)",
-                (session_digest, t_row["id"], expires),
-            )
-            _record_recovery_audit(db, False, "tenant_key_recovery_exchange", t_row["id"], {}, now)
+            _record_recovery_audit(db, "tenant_key_recovery_exchange", row["tenant_id"], {}, now)
         return {
             "access_token": session_token,
             "token_type": "bearer",
             "expires_in": 3600,
-            "tenant_name": t_row["name"],
+            "tenant_name": row["tenant_name"],
             "role": "company_admin",
         }
 
@@ -598,19 +458,11 @@ def install_auth(api, path):
         new_key = secrets.token_urlsafe(32)
         new_digest = digest(new_key)
         now = int(time.time())
-        if _is_pg(path):
-            with connect(path, tenant_id=tenant_id) as db:
-                ok = db.execute("SELECT qa_rotate_tenant_key(?, ?)", (tenant_id, new_digest)).fetchone()[0]
-                if not ok:
-                    raise HTTPException(404, "Tenant not found")
-                _record_recovery_audit(db, True, "tenant_key_rotated", tenant_id, {}, now)
-        else:
-            with connect(path, tenant_id=tenant_id) as db:
-                res = db.execute("UPDATE tenants SET key_hash=? WHERE id=?", (new_digest, tenant_id))
-                if not res.rowcount:
-                    raise HTTPException(404, "Tenant not found")
-                db.execute("DELETE FROM tenant_key_sessions WHERE tenant_id=?", (tenant_id,))
-                _record_recovery_audit(db, False, "tenant_key_rotated", tenant_id, {}, now)
+        with connect(path, tenant_id=tenant_id) as db:
+            ok = db.execute("SELECT qa_rotate_tenant_key(?, ?)", (tenant_id, new_digest)).fetchone()[0]
+            if not ok:
+                raise HTTPException(404, "Tenant not found")
+            _record_recovery_audit(db, "tenant_key_rotated", tenant_id, {}, now)
         return {"tenant_key": new_key, "rotated_at": now}
 
     @api.post("/v1/logout")
@@ -673,62 +525,21 @@ def install_auth(api, path):
         session_token = secrets.token_urlsafe(32)
         session_digest = digest(session_token)
 
-        if _is_pg(path):
-            with connect(path) as db:
-                row = db.execute(
-                    "SELECT out_status AS status, out_tenant_id AS tenant_id, out_tenant_name AS tenant_name, out_role AS role, out_actor_id AS actor_id FROM qa_accept_invite(?, ?, ?, ?, ?, ?, ?)",
-                    (inv_digest, uid, username, password_hash, session_digest, now, session_expires),
-                ).fetchone()
-            if not row or row["status"] == "invalid":
-                raise HTTPException(400, "Invite token is invalid, expired, or already used")
-            if row["status"] == "conflict":
-                raise HTTPException(409, "Username already exists")
-            return {
-                "access_token": session_token,
-                "token_type": "bearer",
-                "expires_in": 3600,
-                "tenant_name": row["tenant_name"],
-                "role": row["role"],
-            }
-
-        with connect(path, isolation_level="IMMEDIATE") as db:
-            inv = db.execute(
-                """
-                SELECT i.id, i.tenant_id, i.role, i.expires, i.used_at, t.name AS tenant_name, t.status AS tenant_status
-                FROM invites i
-                JOIN tenants t ON t.id=i.tenant_id
-                WHERE i.digest=?
-                """,
-                (inv_digest,),
+        with connect(path) as db:
+            row = db.execute(
+                "SELECT out_status AS status, out_tenant_id AS tenant_id, out_tenant_name AS tenant_name, out_role AS role, out_actor_id AS actor_id FROM qa_accept_invite(?, ?, ?, ?, ?, ?, ?)",
+                (inv_digest, uid, username, password_hash, session_digest, now, session_expires),
             ).fetchone()
-            if not inv or inv["used_at"] is not None or inv["expires"] <= now or inv["tenant_status"] != "active":
-                raise HTTPException(400, "Invite token is invalid, expired, or already used")
-            acc = db.execute(
-                """
-                INSERT INTO accounts(id, tenant_id, username, password_hash, role, status, must_change_password, password_changed_at)
-                VALUES (?,?,?,?,?,'active',0,?)
-                ON CONFLICT(tenant_id,username) DO NOTHING
-                """,
-                (uid, inv["tenant_id"], username, password_hash, inv["role"], now),
-            )
-            if not acc.rowcount:
-                raise HTTPException(409, "Username already exists")
-            upd = db.execute(
-                "UPDATE invites SET used_at=?, used_by=? WHERE digest=? AND used_at IS NULL AND expires>?",
-                (now, uid, inv_digest, now),
-            )
-            if not upd.rowcount:
-                raise HTTPException(400, "Invite token is invalid, expired, or already used")
-            db.execute(
-                "INSERT INTO sessions(digest, tenant_id, account_id, expires) VALUES (?,?,?,?)",
-                (session_digest, inv["tenant_id"], uid, session_expires),
-            )
+        if not row or row["status"] == "invalid":
+            raise HTTPException(400, "Invite token is invalid, expired, or already used")
+        if row["status"] == "conflict":
+            raise HTTPException(409, "Username already exists")
         return {
             "access_token": session_token,
             "token_type": "bearer",
             "expires_in": 3600,
-            "tenant_name": inv["tenant_name"] if inv else "",
-            "role": inv["role"],
+            "tenant_name": row["tenant_name"],
+            "role": row["role"],
         }
 
     return tenant

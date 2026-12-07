@@ -13,12 +13,12 @@ from psycopg.errors import InsufficientPrivilege, UniqueViolation
 
 from app.auth import hasher
 from app.db import bootstrap_platform_owner, connect, create_tenant, migrate
-from app.embeddings import LocalEncoder
+from app.embeddings import OllamaEncoder
 from app.ingestion import Ingestion
 from app.jobs import process_one
 from app.main import create_app
 from app.postgres import engine
-from app.retrieval import SQLiteIndex
+from app.retrieval import PgVectorIndex
 from app.settings import Settings
 
 
@@ -41,7 +41,7 @@ HAS_PG_BINARIES = all(_find_pg_bin(n) is not None for n in ("initdb", "pg_ctl", 
 
 
 @pytest.mark.skipif(not HAS_PG_BINARIES, reason="PostgreSQL 16 binaries not available")
-def test_postgresql_rls_restricted_role_pooling_and_backup_restore(monkeypatch):
+def test_postgresql_rls_restricted_role_pooling_and_backup_restore(monkeypatch, mock_ollama_url):
     with tempfile.TemporaryDirectory() as tmp:
         pgdata = Path(tmp) / "pgdata"
         port = 55433
@@ -88,9 +88,13 @@ def test_postgresql_rls_restricted_role_pooling_and_backup_restore(monkeypatch):
                 assert db.execute("SELECT count(*) FROM platform_audit_logs").fetchone()[0] == 0
 
             # Create recovery key test tenant via migrator for key recovery check later, and main tenants via System Owner API
+            monkeypatch.setenv("QA_PROVIDER", "ollama")
+            monkeypatch.setenv("QA_OLLAMA_URL", mock_ollama_url)
+            monkeypatch.setenv("QA_DIMENSION", "768")
+            monkeypatch.setenv("QA_VECTOR_BACKEND", "pgvector")
             api = create_app(runtime_url)
-            s = Settings()
-            ing = Ingestion(runtime_url, LocalEncoder(s), s, SQLiteIndex())
+            s = Settings(provider="ollama", ollama_url=mock_ollama_url, dimension=768, vector_backend="pgvector")
+            ing = Ingestion(runtime_url, OllamaEncoder(s), s, PgVectorIndex(dimension=768))
 
             async def e2e():
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url="http://test") as c:

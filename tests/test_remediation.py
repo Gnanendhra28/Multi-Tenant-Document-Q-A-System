@@ -21,11 +21,11 @@ from app.answering import (
 )
 from app.confidence import detect_conflict
 from app.db import connect, create_tenant, migrate
-from app.embeddings import LocalEncoder
+from app.embeddings import OllamaEncoder
 import app.infrastructure as infra
 from app.ingestion import Ingestion
 from app.jobs import _write_redis_heartbeat, process_one, submit
-from app.retrieval import Retrieval, SQLiteIndex
+from app.retrieval import PgVectorIndex, Retrieval
 from app.settings import (
     CALIBRATED_PRODUCTION_CONFIDENCE_THRESHOLD,
     Settings,
@@ -85,7 +85,7 @@ def _pptx_bytes(slides: list[tuple[str, str]]) -> bytes:
 
 
 def test_production_env_validation_enforces_hardened_requirements(monkeypatch):
-    # Local development mode permits SQLite, HTTP cookies, and optional Redis
+    # Local development mode permits HTTP cookies and optional Redis
     monkeypatch.setenv("QA_ENV", "development")
     dev_settings = validate_runtime_environment()
     assert dev_settings.env == "development"
@@ -154,16 +154,16 @@ def test_production_env_validation_enforces_hardened_requirements(monkeypatch):
 # ---------------- Phase 3: Groundedness & Format Regression Tests ----------------
 
 
-def test_groundedness_and_multi_format_regression_suite(tmp_path):
+def test_groundedness_and_multi_format_regression_suite(pg_db):
     # 1-4: PDF role, DOCX role, PPTX policy, CSV numerical end-to-end grounded retrieval & QA
-    db_path = tmp_path / "phase3.db"
-    migrate(db_path)
-    create_tenant(db_path, "Acme")
-    with connect(db_path) as db:
+    db_path = pg_db.url
+    migrate(pg_db.migrator_url)
+    create_tenant(pg_db.migrator_url, "Acme")
+    with connect(pg_db.migrator_url) as db:
         tid = db.execute("SELECT id FROM tenants WHERE name='Acme'").fetchone()[0]
 
     s = Settings(chunk_size=700, overlap=80, contextual_retrieval=True, confidence_threshold=CALIBRATED_PRODUCTION_CONFIDENCE_THRESHOLD)
-    enc, idx = LocalEncoder(s), SQLiteIndex()
+    enc, idx = OllamaEncoder(s), PgVectorIndex(s.dimension)
     ing = Ingestion(db_path, enc, s, idx)
     ing.upload(tid, "handbook.pdf", "application/pdf", _pdf_bytes("Roles in Acme: Reader searches documents without uploading."))
     ing.upload(
@@ -270,16 +270,16 @@ def test_groundedness_paraphrase_title_hallucination_negation_and_conflict():
     assert ab_halluc is True
 
 
-def test_small_llm_wrong_chunk_id_reconciles_to_grounded_selected_chunk(tmp_path):
+def test_small_llm_wrong_chunk_id_reconciles_to_grounded_selected_chunk(pg_db):
     """When a small LLM answers truthfully from selected chunk c_right but lists neighbor c_wrong, reconcile strictly via DB verification."""
-    db_path = tmp_path / "reconcile.db"
-    migrate(db_path)
-    create_tenant(db_path, "GreenCart")
-    with connect(db_path) as db:
+    db_path = pg_db.url
+    migrate(pg_db.migrator_url)
+    create_tenant(pg_db.migrator_url, "GreenCart")
+    with connect(pg_db.migrator_url) as db:
         tid = db.execute("SELECT id FROM tenants WHERE name='GreenCart'").fetchone()[0]
 
     s = Settings(chunk_size=700, overlap=80, confidence_threshold=0.0)
-    enc, idx = LocalEncoder(s), SQLiteIndex()
+    enc, idx = OllamaEncoder(s), PgVectorIndex(s.dimension)
     ing = Ingestion(db_path, enc, s, idx)
     ing.upload(
         tid,
@@ -316,7 +316,7 @@ def test_small_llm_wrong_chunk_id_reconciles_to_grounded_selected_chunk(tmp_path
 # ---------------- Phase 5: Redis Resilience & Worker Durability ----------------
 
 
-def test_redis_recovery_after_outage_and_worker_retry_idempotency(tmp_path, monkeypatch):
+def test_redis_recovery_after_outage_and_worker_retry_idempotency(pg_db, monkeypatch):
     class FlakyRedis:
         def __init__(self):
             self.down = False
@@ -348,14 +348,14 @@ def test_redis_recovery_after_outage_and_worker_retry_idempotency(tmp_path, monk
     assert _write_redis_heartbeat(15) == "healthy"
 
     # Durable worker retry limits, no silent 'Indexed' on failure, and idempotent retry recovery
-    db_path = tmp_path / "worker_dur.db"
-    migrate(db_path)
-    create_tenant(db_path, "WorkerCo")
-    with connect(db_path) as db:
+    db_path = pg_db.url
+    migrate(pg_db.migrator_url)
+    create_tenant(pg_db.migrator_url, "WorkerCo")
+    with connect(pg_db.migrator_url) as db:
         tid = db.execute("SELECT id FROM tenants WHERE name='WorkerCo'").fetchone()[0]
 
     s = Settings(chunk_size=700, overlap=80)
-    enc, idx = LocalEncoder(s), SQLiteIndex()
+    enc, idx = OllamaEncoder(s), PgVectorIndex(s.dimension)
     ing = Ingestion(db_path, enc, s, idx)
 
     payload = b"WorkerCo SLA is 20 minutes."
@@ -384,7 +384,7 @@ def test_redis_recovery_after_outage_and_worker_retry_idempotency(tmp_path, monk
 
 
 @pytest.mark.skipif(not os.getenv("QA_TEST_REDIS_URL"), reason="Real Redis integration requires QA_TEST_REDIS_URL")
-def test_real_redis_integration_roundtrip(tmp_path, monkeypatch):
+def test_real_redis_integration_roundtrip(pg_db, monkeypatch):
     import asyncio
     import httpx
     from redis import Redis
@@ -402,13 +402,13 @@ def test_real_redis_integration_roundtrip(tmp_path, monkeypatch):
     assert _write_redis_heartbeat(15) == "healthy"
 
     # Cross-instance distributed rate limit + clean shutdown
-    db_path = tmp_path / "live_redis.db"
-    migrate(db_path)
-    bootstrap_platform_owner(db_path, "owner", hasher.hash("OwnerPass!2026"))
-    create_tenant(db_path, "LiveRedisCo")
+    db_path = pg_db.url
+    migrate(pg_db.migrator_url)
+    bootstrap_platform_owner(pg_db.migrator_url, "owner", hasher.hash("OwnerPass!2026"))
+    create_tenant(pg_db.migrator_url, "LiveRedisCo")
     app1 = create_app(db_path)
     app2 = create_app(db_path)
-    with connect(db_path) as db:
+    with connect(pg_db.migrator_url) as db:
         tid = db.execute("SELECT id FROM tenants WHERE name='LiveRedisCo'").fetchone()[0]
     infra.limit(tid, "u1")
     infra.limit(tid, "u1")
@@ -423,7 +423,7 @@ def test_real_redis_integration_roundtrip(tmp_path, monkeypatch):
     infra.close_redis_client()
 
 
-def test_redis_ask_cache_ttl_eviction_shutdown_and_stale_heartbeat(tmp_path, monkeypatch):
+def test_redis_ask_cache_ttl_eviction_shutdown_and_stale_heartbeat(pg_db, monkeypatch):
     import asyncio
     import time
     import httpx
@@ -488,9 +488,9 @@ def test_redis_ask_cache_ttl_eviction_shutdown_and_stale_heartbeat(tmp_path, mon
     assert short_cache.get("t:1:short") is None  # expired deterministically
 
     # Platform health flags stale worker heartbeat when Redis is healthy
-    db_path = tmp_path / "hb.db"
-    migrate(db_path)
-    bootstrap_platform_owner(db_path, "owner", hasher.hash("OwnerPass!2026"))
+    db_path = pg_db.url
+    migrate(pg_db.migrator_url)
+    bootstrap_platform_owner(pg_db.migrator_url, "owner", hasher.hash("OwnerPass!2026"))
     sim.kv["qa:worker:heartbeat"] = (time.monotonic() + 300, str(int(time.time()) - 120))
     app = create_app(db_path)
 
@@ -512,18 +512,18 @@ def test_redis_ask_cache_ttl_eviction_shutdown_and_stale_heartbeat(tmp_path, mon
     assert infra.client.cache_info().currsize == 0
 
 
-def test_all_five_formats_boundary_empty_corrupt_unicode_maxsize_long_and_duplicate(tmp_path):
+def test_all_five_formats_boundary_empty_corrupt_unicode_maxsize_long_and_duplicate(pg_db):
     from app.extraction import PipelineError
 
-    db_path = tmp_path / "formats_boundary.db"
-    migrate(db_path)
-    create_tenant(db_path, "BoundaryCo")
-    with connect(db_path) as db:
+    db_path = pg_db.url
+    migrate(pg_db.migrator_url)
+    create_tenant(pg_db.migrator_url, "BoundaryCo")
+    with connect(pg_db.migrator_url) as db:
         tid = db.execute("SELECT id FROM tenants WHERE name='BoundaryCo'").fetchone()[0]
 
     max_bytes = 64 * 1024
     s = Settings(chunk_size=200, overlap=30, max_bytes=max_bytes)
-    enc, idx = LocalEncoder(s), SQLiteIndex()
+    enc, idx = OllamaEncoder(s), PgVectorIndex(s.dimension)
     ing = Ingestion(db_path, enc, s, idx)
     ret = Retrieval(db_path, enc, s, idx)
 
@@ -590,7 +590,7 @@ def test_postgresql_alembic_upgrade_downgrade_and_reupgrade():
 
             # Single head invariant
             heads = subprocess.check_output([sys.executable, "-m", "alembic", "heads"], env=mig_env, text=True).strip().splitlines()
-            assert len(heads) == 1 and "0010_corpus_version" in heads[0]
+            assert len(heads) == 1 and "0011_pgvector_hnsw" in heads[0]
 
             # Incremental existing-DB upgrade: 0001 -> head
             subprocess.run([sys.executable, "-m", "alembic", "upgrade", "0001_documents"], check=True, env=mig_env)
@@ -631,7 +631,7 @@ def test_postgresql_alembic_upgrade_downgrade_and_reupgrade():
             subprocess.run([pg_bins["pg_ctl"], "-D", pgdata, "stop", "-m", "immediate"], check=False, stdout=subprocess.DEVNULL)
 
 
-def test_document_delete_endpoint_rbac_isolation_cache_and_job_cleanup(tmp_path, monkeypatch):
+def test_document_delete_endpoint_rbac_isolation_cache_and_job_cleanup(pg_db, monkeypatch):
     import secrets
     import time
     from uuid import uuid4
@@ -640,12 +640,13 @@ def test_document_delete_endpoint_rbac_isolation_cache_and_job_cleanup(tmp_path,
     from app.main import create_app
 
     monkeypatch.setenv("QA_LLM_PROVIDER", "mock")
-    db_path = tmp_path / "delete_doc.db"
-    migrate(db_path)
+    db_path = pg_db.url
+    migrator = pg_db.migrator_url
+    migrate(migrator)
 
-    create_tenant(db_path, "AlphaCorp")
-    create_tenant(db_path, "BetaCorp")
-    with connect(db_path) as db:
+    create_tenant(migrator, "AlphaCorp")
+    create_tenant(migrator, "BetaCorp")
+    with connect(migrator) as db:
         t_alpha = db.execute("SELECT id FROM tenants WHERE name='AlphaCorp'").fetchone()[0]
         t_beta = db.execute("SELECT id FROM tenants WHERE name='BetaCorp'").fetchone()[0]
 
@@ -669,8 +670,8 @@ def test_document_delete_endpoint_rbac_isolation_cache_and_job_cleanup(tmp_path,
             sessions[key] = tok
 
     settings = Settings(chunk_size=700, overlap=80, contextual_retrieval=True)
-    enc = LocalEncoder(settings)
-    idx = SQLiteIndex()
+    enc = OllamaEncoder(settings)
+    idx = PgVectorIndex(settings.dimension)
     ing = Ingestion(db_path, enc, settings, idx)
     app = create_app(db_path)
     hdr_alpha_admin = {"Authorization": f"Bearer {sessions['alpha_admin']}"}

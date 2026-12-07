@@ -13,13 +13,14 @@ class Settings(BaseModel):
     overlap: int = Field(default=120, ge=0)
     max_bytes: int = Field(default=4_194_304, ge=1, le=32_000_000)
     max_chars: int = Field(default=500_000, ge=1, le=2_000_000)
-    provider: Literal["local", "ollama"] = "local"
+    provider: Literal["ollama"] = "ollama"
     model: str = "nomic-embed-text"
-    dimension: int = Field(default=384, ge=8, le=4096)
+    dimension: int = Field(default=768, ge=8, le=4096)
     batch_size: int = Field(default=32, ge=1, le=256)
     timeout: float = Field(default=20.0, gt=0, le=120)
     retries: int = Field(default=2, ge=0, le=4)
-    ollama_url: str = "http://127.0.0.1:11434"
+    ollama_url: str = Field(default_factory=lambda: os.getenv("QA_OLLAMA_URL", "http://127.0.0.1:11434"))
+    vector_backend: Literal["pgvector"] = "pgvector"
     contextual_retrieval: bool = False
     rerank_model: str | None = None
     rerank_backend: Literal["auto", "hf", "lexical"] = "auto"
@@ -100,6 +101,9 @@ def validate_runtime_environment(settings: Settings | None = None) -> Settings:
         errors.append("QA_LLM_PROVIDER=mock is not permitted in production")
     elif llm_provider == "openai" and _is_weak_secret(os.getenv("OPENAI_API_KEY"), min_len=12):
         errors.append("OPENAI_API_KEY must be configured with a non-placeholder key in production")
+
+    if eff.vector_backend != "pgvector":
+        errors.append("QA_VECTOR_BACKEND=pgvector is required in production")
 
     if eff.confidence_threshold <= 0.0:
         errors.append(

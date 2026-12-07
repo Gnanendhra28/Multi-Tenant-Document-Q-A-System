@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import secrets
-import sqlite3
 import time
 from uuid import uuid4
 
@@ -35,24 +34,23 @@ from app.db import (
     get_corpus_version,
     migrate,
 )
-from app.embeddings import LocalEncoder, has_searchable_tokens, tokens
+from app.embeddings import OllamaEncoder, has_searchable_tokens, tokens
 from app.extraction import Source
 import app.infrastructure as infra
 from app.ingestion import Ingestion
 from app.main import create_app
 from app.refinement import Refinement
-from app.retrieval import Retrieval, SQLiteIndex
+from app.retrieval import PgVectorIndex, Retrieval
 from app.settings import Settings
 from app.usage_accounting import AskCache, GLOBAL_ASK_CACHE, invalidate_ask_cache
 
 
-def _seed_two_tenants(tmp_path, db_name: str = "remed_p1_p6.db"):
-    db_path = tmp_path / db_name
-    migrate(db_path)
-    create_tenant(db_path, "TenantAlpha")
-    create_tenant(db_path, "TenantBeta")
+def _seed_two_tenants(pg_db):
+    migrate(pg_db.migrator_url)
+    create_tenant(pg_db.migrator_url, "TenantAlpha")
+    create_tenant(pg_db.migrator_url, "TenantBeta")
     tokens_map: dict[str, str] = {}
-    with connect(db_path) as db:
+    with connect(pg_db.migrator_url) as db:
         t_alpha = str(db.execute("SELECT id FROM tenants WHERE name='TenantAlpha'").fetchone()[0])
         t_beta = str(db.execute("SELECT id FROM tenants WHERE name='TenantBeta'").fetchone()[0])
         for key, tid in [("alpha", t_alpha), ("beta", t_beta)]:
@@ -68,17 +66,17 @@ def _seed_two_tenants(tmp_path, db_name: str = "remed_p1_p6.db"):
                 (digest(tok), tid, uid, int(time.time()) + 3600),
             )
             tokens_map[key] = tok
-    return db_path, t_alpha, t_beta, tokens_map
+    return pg_db.url, t_alpha, t_beta, tokens_map
 
 
 # ---------------- P1: Monotonic Cache Versioning & Invalidation ----------------
 
 
-def test_p1_upload_cache_delete_equal_passage_replace_no_stale_hit(tmp_path, monkeypatch):
+def test_p1_upload_cache_delete_equal_passage_replace_no_stale_hit(pg_db, monkeypatch):
     monkeypatch.setenv("QA_LLM_PROVIDER", "mock")
     monkeypatch.setenv("QA_ASK_CACHE", "1")
     GLOBAL_ASK_CACHE.invalidate_tenant("all")
-    db_path, t_alpha, _, toks = _seed_two_tenants(tmp_path, "p1_equal_replace.db")
+    db_path, t_alpha, _, toks = _seed_two_tenants(pg_db)
     hdr = {"Authorization": f"Bearer {toks['alpha']}"}
     app = create_app(db_path)
 
@@ -145,10 +143,10 @@ def test_p1_upload_cache_delete_equal_passage_replace_no_stale_hit(tmp_path, mon
         assert u == {"documents": 1, "indexed": 1, "passages": 1}
 
 
-def test_p1_repeated_delete_and_upload_monotonic_and_tenant_isolation(tmp_path, monkeypatch):
+def test_p1_repeated_delete_and_upload_monotonic_and_tenant_isolation(pg_db, monkeypatch):
     monkeypatch.setenv("QA_LLM_PROVIDER", "mock")
     monkeypatch.setenv("QA_ASK_CACHE", "1")
-    db_path, t_alpha, t_beta, toks = _seed_two_tenants(tmp_path, "p1_repeat_iso.db")
+    db_path, t_alpha, t_beta, toks = _seed_two_tenants(pg_db)
     hdr_a = {"Authorization": f"Bearer {toks['alpha']}"}
     hdr_b = {"Authorization": f"Bearer {toks['beta']}"}
     app = create_app(db_path)
@@ -204,17 +202,14 @@ def test_p1_repeated_delete_and_upload_monotonic_and_tenant_isolation(tmp_path, 
         assert qb2.status_code == 200 and "50000 USD" in qb2.json()["answer"]
 
 
-def test_p1_concurrent_corpus_version_increments_and_rollback_safety(tmp_path, monkeypatch):
-    db_path, t_alpha, _, toks = _seed_two_tenants(tmp_path, "p1_conc.db")
+def test_p1_concurrent_corpus_version_increments_and_rollback_safety(pg_db, monkeypatch):
+    db_path, t_alpha, _, toks = _seed_two_tenants(pg_db)
     with connect(db_path, tenant_id=t_alpha) as db:
         v0 = get_corpus_version(db, t_alpha)
 
     def _worker_bump(_: int) -> int:
         with connect(db_path, tenant_id=t_alpha) as db:
-            ver = bump_corpus_version(db, t_alpha)
-            if isinstance(db, sqlite3.Connection):
-                db.commit()
-            return ver
+            return bump_corpus_version(db, t_alpha)
 
     with ThreadPoolExecutor(max_workers=6) as pool:
         results = list(pool.map(_worker_bump, range(12)))
@@ -251,8 +246,8 @@ def test_p1_concurrent_corpus_version_increments_and_rollback_safety(tmp_path, m
 
     # Simulated mid-transaction failure inside Ingestion.persist rolls back bump
     settings = Settings()
-    idx = SQLiteIndex()
-    ing = Ingestion(db_path, LocalEncoder(settings), settings, idx)
+    idx = PgVectorIndex(settings.dimension)
+    ing = Ingestion(db_path, OllamaEncoder(settings), settings, idx)
 
     def _boom(*args, **kwargs):
         raise RuntimeError("simulated indexing error")
@@ -265,22 +260,22 @@ def test_p1_concurrent_corpus_version_increments_and_rollback_safety(tmp_path, m
         assert get_corpus_version(db, t_alpha) == v_final
 
 
-def test_p1_redis_outage_ttl_and_multi_instance_invalidation(tmp_path, monkeypatch):
+def test_p1_redis_outage_ttl_and_multi_instance_invalidation(pg_db, monkeypatch):
     monkeypatch.setenv("QA_LLM_PROVIDER", "mock")
     monkeypatch.setenv("QA_REDIS_URL", "redis://127.0.0.1:1/0")
     infra.close_redis_client()
     try:
-        _run_p1_redis_outage_ttl_and_multi_instance(tmp_path, monkeypatch)
+        _run_p1_redis_outage_ttl_and_multi_instance(pg_db, monkeypatch)
     finally:
         monkeypatch.undo()
         infra.close_redis_client()
 
 
-def _run_p1_redis_outage_ttl_and_multi_instance(tmp_path, monkeypatch):
-    db_path, t_alpha, _, _ = _seed_two_tenants(tmp_path, "p1_redis_multi.db")
+def _run_p1_redis_outage_ttl_and_multi_instance(pg_db, monkeypatch):
+    db_path, t_alpha, _, _ = _seed_two_tenants(pg_db)
     settings = Settings(chunk_size=700, overlap=80)
-    enc = LocalEncoder(settings)
-    idx = SQLiteIndex()
+    enc = OllamaEncoder(settings)
+    idx = PgVectorIndex(settings.dimension)
     ing = Ingestion(db_path, enc, settings, idx)
     ret = Retrieval(db_path, enc, settings, idx)
 
@@ -340,8 +335,6 @@ def _run_p1_redis_outage_ttl_and_multi_instance(tmp_path, monkeypatch):
     with connect(db_path, tenant_id=t_alpha) as db:
         db.execute("DELETE FROM documents WHERE tenant_id=? AND id=?", (t_alpha, d1))
         bump_corpus_version(db, t_alpha)
-        if isinstance(db, sqlite3.Connection):
-            db.commit()
     invalidate_ask_cache(t_alpha)
 
     d2 = str(uuid4())
@@ -357,12 +350,12 @@ def _run_p1_redis_outage_ttl_and_multi_instance(tmp_path, monkeypatch):
 # ---------------- P2: Top-k Search Ranking Preserved With Neighbors ----------------
 
 
-def test_p2_neighbors_never_evicts_top_k_results_across_k_and_methods(tmp_path, monkeypatch):
+def test_p2_neighbors_never_evicts_top_k_results_across_k_and_methods(pg_db, monkeypatch):
     monkeypatch.setenv("QA_LLM_PROVIDER", "mock")
-    db_path, t_alpha, t_beta, _ = _seed_two_tenants(tmp_path, "p2_top3.db")
+    db_path, t_alpha, t_beta, _ = _seed_two_tenants(pg_db)
     settings = Settings(chunk_size=110, overlap=0)
-    enc = LocalEncoder(settings)
-    idx = SQLiteIndex()
+    enc = OllamaEncoder(settings)
+    idx = PgVectorIndex(settings.dimension)
     ing = Ingestion(db_path, enc, settings, idx)
     ret = Retrieval(db_path, enc, settings, idx)
 
@@ -430,14 +423,14 @@ def test_p2_neighbors_never_evicts_top_k_results_across_k_and_methods(tmp_path, 
 # ---------------- P3: Invalid Search Queries & Valid Tokens ----------------
 
 
-def test_p3_invalid_queries_rejected_and_compound_unicode_allowed(tmp_path, monkeypatch):
+def test_p3_invalid_queries_rejected_and_compound_unicode_allowed(pg_db, monkeypatch):
     monkeypatch.setenv("QA_LLM_PROVIDER", "mock")
-    db_path, t_alpha, _, toks = _seed_two_tenants(tmp_path, "p3_queries.db")
+    db_path, t_alpha, _, toks = _seed_two_tenants(pg_db)
     hdr = {"Authorization": f"Bearer {toks['alpha']}"}
 
     settings = Settings()
-    enc = LocalEncoder(settings)
-    idx = SQLiteIndex()
+    enc = OllamaEncoder(settings)
+    idx = PgVectorIndex(settings.dimension)
     ing = Ingestion(db_path, enc, settings, idx)
     ing.persist(
         t_alpha, str(uuid4()), "unicode_id.txt", "text/plain", 80, "u1",
@@ -492,15 +485,15 @@ def test_p3_invalid_queries_rejected_and_compound_unicode_allowed(tmp_path, monk
 # ---------------- P6A & P6B: Compound IDs & Multi-Source Citations ----------------
 
 
-def test_p6a_compound_identifiers_rank_exact_matches_first(tmp_path):
-    db_path, t_alpha, _, _ = _seed_two_tenants(tmp_path, "p6a_ids.db")
+def test_p6a_compound_identifiers_rank_exact_matches_first(pg_db):
+    db_path, t_alpha, _, _ = _seed_two_tenants(pg_db)
     toks = tokens("EMP_102 NA-0001")
     assert "emp_102" in toks and "emp" in toks and "102" in toks
     assert "na-0001" in toks and "na" in toks and "0001" in toks
 
     settings = Settings()
-    enc = LocalEncoder(settings)
-    idx = SQLiteIndex()
+    enc = OllamaEncoder(settings)
+    idx = PgVectorIndex(settings.dimension)
     ing = Ingestion(db_path, enc, settings, idx)
     ret = Retrieval(db_path, enc, settings, idx)
 
@@ -524,11 +517,11 @@ def test_p6a_compound_identifiers_rank_exact_matches_first(tmp_path):
             assert hits[0]["document_id"] == d_exact, (q, method, hits)
 
 
-def test_p6b_multi_source_inline_citation_attribution_and_no_fabrication(tmp_path):
-    db_path, t_alpha, _, _ = _seed_two_tenants(tmp_path, "p6b_cite.db")
+def test_p6b_multi_source_inline_citation_attribution_and_no_fabrication(pg_db):
+    db_path, t_alpha, _, _ = _seed_two_tenants(pg_db)
     settings = Settings()
-    enc = LocalEncoder(settings)
-    idx = SQLiteIndex()
+    enc = OllamaEncoder(settings)
+    idx = PgVectorIndex(settings.dimension)
     ing = Ingestion(db_path, enc, settings, idx)
     ret = Retrieval(db_path, enc, settings, idx)
 

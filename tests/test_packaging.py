@@ -20,5 +20,6 @@ def test_pyproject_configures_explicit_setuptools_discovery() -> None:
     for excluded in ("frontend*", "tests*", "migrations*", "evaluation*"):
         assert excluded in find_cfg["exclude"]
 
-    package_data = data["tool"]["setuptools"]["package-data"]
-    assert "migrations/*.sql" in package_data["app"]
+    deps = " ".join(data["project"]["dependencies"])
+    assert "pgvector" in deps and "sqlalchemy" in deps and "psycopg" in deps
+    assert "package-data" not in data["tool"]["setuptools"]

@@ -1,16 +1,28 @@
 import hashlib
 import json
-import sqlite3
 from uuid import UUID, uuid5
 
 from app.db import bump_corpus_version, connect
 from app.embeddings import EmbeddingProvider, embed_batches
 from app.events import event, timer
-from app.extraction import (Chunker, DocumentLoader, Loader, Normalizer, PipelineError,
+from app.extraction import (Chunker, DocumentLoader, Loader, Normalizer, Passage, PipelineError,
                             RecursiveChunker, Source, TextNormalizer, validate_upload_request)
 from app.retrieval import VectorStore
 from app.settings import Settings
 from app.usage_accounting import invalidate_ask_cache
+
+
+def _apply_contextual_index_texts(passages: list[Passage], filename: str, metadata: dict) -> None:
+    meta_parts = [f"{k}: {v}" for k, v in sorted(metadata.items()) if v]
+    meta_str = " | ".join(meta_parts)
+    title_clean = filename.rsplit(".", 1)[0].replace("-", " ").replace("_", " ")
+    for idx, passage in enumerate(passages):
+        prev_hint = passages[idx - 1].content[:120].strip() if idx > 0 else ""
+        header = f"[Document: {title_clean} | Page: {passage.page}"
+        if meta_str:
+            header += f" | {meta_str}"
+        header += "]"
+        passage.index_text = f"{header} {prev_hint} {passage.content}".strip()
 
 
 class Ingestion:
@@ -106,16 +118,7 @@ class Ingestion:
                 exc.add_note("qa_stage:chunking")
                 raise
             if self.settings.contextual_retrieval:
-                meta_parts = [f"{k}: {v}" for k, v in sorted(source.metadata.items()) if v]
-                meta_str = " | ".join(meta_parts)
-                title_clean = filename.rsplit(".", 1)[0].replace("-", " ").replace("_", " ")
-                for idx, passage in enumerate(passages):
-                    prev_hint = passages[idx - 1].content[:120].strip() if idx > 0 else ""
-                    header = f"[Document: {title_clean} | Page: {passage.page}"
-                    if meta_str:
-                        header += f" | {meta_str}"
-                    header += "]"
-                    passage.index_text = f"{header} {prev_hint} {passage.content}".strip()
+                _apply_contextual_index_texts(passages, filename, source.metadata)
         event("chunking_completed", document_id=doc, chunks=len(passages))
         with timer("embed", chunks=len(passages)):
             try:
@@ -127,10 +130,7 @@ class Ingestion:
                 raise
         event("embedding_completed", document_id=doc, chunks=len(passages), provider=self.provider.identity, dimension=self.settings.dimension)
         with timer("persist_index"), connect(self.path, tenant_id=tenant) as db:
-            if isinstance(db, sqlite3.Connection):
-                db.execute("BEGIN IMMEDIATE")
-            else:
-                db.execute("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", (tenant + fingerprint,))
+            db.execute("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", (tenant + fingerprint,))
             if replace:
                 db.execute("DELETE FROM postings WHERE tenant_id=? AND passage_id IN (SELECT id FROM passages WHERE tenant_id=? AND document_id=?)", (tenant, tenant, doc))
                 db.execute("DELETE FROM passages WHERE tenant_id=? AND document_id=?", (tenant, doc))
@@ -158,6 +158,105 @@ class Ingestion:
         invalidate_ask_cache(tenant)
         event("index_persisted", document_id=doc, chunks=len(passages), page_count=len(pages), corpus_version=corpus_ver)
         return {"document_id": doc, "status": "indexed", "chunks": len(passages)}
+
+    def reembed_document(self, tenant: str, doc: str, *, force: bool = False) -> dict:
+        """Re-embed an existing indexed document in place while preserving chunk IDs, metadata, and isolation."""
+        with connect(self.path, tenant_id=tenant) as db:
+            ing = db.execute(
+                """
+                SELECT i.filename, i.metadata, i.model
+                FROM documents d
+                JOIN ingestion i ON i.tenant_id=d.tenant_id AND i.document_id=d.id
+                WHERE d.tenant_id=? AND d.id=?
+                """,
+                (tenant, doc),
+            ).fetchone()
+            if not ing:
+                raise PipelineError(404, "Indexed document not found")
+            previous_model = str(ing["model"])
+            if previous_model == self.provider.identity and not force:
+                chunks = int(
+                    db.execute("SELECT count(*) FROM passages WHERE tenant_id=? AND document_id=?", (tenant, doc)).fetchone()[0]
+                )
+                return {
+                    "document_id": doc,
+                    "status": "skipped",
+                    "chunks": chunks,
+                    "previous_model": previous_model,
+                    "model": self.provider.identity,
+                }
+            rows = db.execute(
+                """
+                SELECT id, page, start_offset, end_offset, content
+                FROM passages
+                WHERE tenant_id=? AND document_id=?
+                ORDER BY position ASC
+                """,
+                (tenant, doc),
+            ).fetchall()
+            if not rows:
+                raise PipelineError(422, f"Document {doc} has no passages to re-embed")
+            passages = [
+                Passage(
+                    id=str(r["id"]),
+                    page=int(r["page"]),
+                    start=int(r["start_offset"]),
+                    end=int(r["end_offset"]),
+                    content=str(r["content"]),
+                )
+                for r in rows
+            ]
+            filename = str(ing["filename"])
+            metadata = json.loads(ing["metadata"] or "{}")
+
+        if self.settings.contextual_retrieval:
+            _apply_contextual_index_texts(passages, filename, metadata)
+
+        with timer("embed", chunks=len(passages)):
+            try:
+                vectors = embed_batches(self.provider, self.settings, [p.index_text or p.content for p in passages])
+            except PipelineError as exc:
+                raise PipelineError(exc.status, str(exc), code="EMBEDDING_FAILED", stage="embedding") from exc
+            except Exception as exc:
+                exc.add_note("qa_stage:embedding")
+                raise
+
+        with timer("persist_index"), connect(self.path, tenant_id=tenant) as db:
+            db.execute("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", (f"reembed:{tenant}:{doc}",))
+            still_exists = db.execute(
+                "SELECT 1 FROM ingestion WHERE tenant_id=? AND document_id=?",
+                (tenant, doc),
+            ).fetchone()
+            if not still_exists:
+                raise PipelineError(404, "Indexed document was removed during re-embedding")
+            db.execute(
+                "DELETE FROM postings WHERE tenant_id=? AND passage_id IN (SELECT id FROM passages WHERE tenant_id=? AND document_id=?)",
+                (tenant, tenant, doc),
+            )
+            db.execute("DELETE FROM passages WHERE tenant_id=? AND document_id=?", (tenant, doc))
+            self.index.write(db, tenant, doc, passages, vectors)
+            db.execute(
+                "UPDATE ingestion SET model=? WHERE tenant_id=? AND document_id=?",
+                (self.provider.identity, tenant, doc),
+            )
+            corpus_ver = bump_corpus_version(db, tenant)
+        invalidate_ask_cache(tenant)
+        event(
+            "document_reembedded",
+            tenant_id=tenant,
+            document_id=doc,
+            previous_model=previous_model,
+            model=self.provider.identity,
+            chunks=len(passages),
+            corpus_version=corpus_ver,
+        )
+        return {
+            "document_id": doc,
+            "status": "reembedded",
+            "chunks": len(passages),
+            "previous_model": previous_model,
+            "model": self.provider.identity,
+        }
 
     def metadata(self, tenant, doc):
         with connect(self.path, tenant_id=tenant) as db:

@@ -3,8 +3,8 @@ import getpass
 import json
 import os
 import re
-import sqlite3
 import sys
+
 import psycopg
 from psycopg import sql
 from psycopg.errors import UniqueViolation
@@ -12,6 +12,7 @@ from psycopg.errors import UniqueViolation
 from app.auth import hasher
 from app.db import (
     bootstrap_platform_owner,
+    connect,
     create_tenant,
     database_path,
     load_project_dotenv,
@@ -49,10 +50,36 @@ def main(argv: list[str] | None = None):
         help="Read runtime role password from stdin instead of QA_DB_PASSWORD",
     )
 
+    reembed_p = subparsers.add_parser(
+        "reindex-embeddings",
+        help="Safely re-embed existing indexed documents using Ollama nomic-embed-text and pgvector",
+    )
+    reembed_p.add_argument("--tenant-id", default=None, help="Optional tenant UUID to limit re-embedding")
+    reembed_p.add_argument(
+        "--force",
+        action="store_true",
+        help="Re-embed documents even if ingestion.model already matches the active provider identity",
+    )
+
+    subparsers.add_parser(
+        "verify-embeddings",
+        help="Verify Ollama embedding connectivity and confirm returned dimension matches QA_DIMENSION",
+    )
+
     args = parser.parse_args(argv)
     if not args.command:
         parser.print_help()
         parser.exit(2)
+
+    if args.command == "verify-embeddings":
+        from app.embeddings import create_embedding_provider, verify_embedding_dimension
+        from app.settings import Settings
+
+        settings = Settings.environment()
+        provider = create_embedding_provider(settings)
+        dim = verify_embedding_dimension(provider, settings)
+        print(json.dumps({"status": "ok", "identity": provider.identity, "model": settings.model, "dimension": dim}))
+        return
 
     path = database_path()
 
@@ -91,12 +118,11 @@ def main(argv: list[str] | None = None):
         migrate(path)
         try:
             print(create_tenant(path, args.name))
-        except (sqlite3.IntegrityError, UniqueViolation):
+        except UniqueViolation:
             parser.exit(1, "Tenant already exists\n")
+        return
 
     if args.command == "ensure-runtime-role":
-        if not (isinstance(path, str) and path.startswith("postgresql+psycopg://")):
-            parser.exit(1, "ensure-runtime-role requires a postgresql+psycopg:// QA_DATABASE_URL\n")
         role_name = (args.role or os.getenv("QA_DB_USER") or "qa_app").strip()
         if args.password_stdin:
             role_pw = sys.stdin.readline().rstrip("\r\n")
@@ -107,6 +133,69 @@ def main(argv: list[str] | None = None):
         except Exception as exc:
             parser.exit(1, f"{exc}\n")
         print(json.dumps(result))
+        return
+
+    if args.command == "reindex-embeddings":
+        from app.embeddings import create_embedding_provider, verify_embedding_dimension
+        from app.ingestion import Ingestion
+        from app.retrieval import create_vector_index
+        from app.settings import Settings
+
+        migrate(path)
+        settings = Settings.environment()
+        provider = create_embedding_provider(settings)
+        verify_embedding_dimension(provider, settings)
+        ingestion = Ingestion(path, provider, settings, create_vector_index(path, settings))
+
+        tenant_ids: list[str]
+        if args.tenant_id:
+            tenant_ids = [args.tenant_id.strip()]
+        else:
+            with connect(path) as db:
+                rows = db.execute("SELECT id FROM tenants ORDER BY name").fetchall()
+                tenant_ids = [str(r["id"]) for r in rows]
+            if not tenant_ids:
+                parser.exit(
+                    1,
+                    "No tenants visible under current PostgreSQL role; supply --tenant-id <uuid> or use migration/owner credentials.\n",
+                )
+
+        summary = {
+            "provider": settings.provider,
+            "model": settings.model,
+            "dimension": settings.dimension,
+            "identity": provider.identity,
+            "tenants_processed": len(tenant_ids),
+            "reembedded": 0,
+            "skipped": 0,
+            "chunks_reembedded": 0,
+            "documents": [],
+        }
+        try:
+            for tid in tenant_ids:
+                with connect(path, tenant_id=tid) as db:
+                    doc_rows = db.execute(
+                        """
+                        SELECT d.id AS document_id
+                        FROM documents d
+                        JOIN ingestion i ON i.tenant_id = d.tenant_id AND i.document_id = d.id
+                        WHERE d.tenant_id = ?
+                        ORDER BY d.created_at, d.id
+                        """,
+                        (tid,),
+                    ).fetchall()
+                for row in doc_rows:
+                    res = ingestion.reembed_document(tid, str(row["document_id"]), force=args.force)
+                    summary["documents"].append({"tenant_id": tid, **res})
+                    if res["status"] == "reembedded":
+                        summary["reembedded"] += 1
+                        summary["chunks_reembedded"] += int(res["chunks"])
+                    else:
+                        summary["skipped"] += 1
+        except Exception as exc:
+            parser.exit(1, f"Embedding migration stopped safely after {summary['reembedded']} document(s): {exc}\n")
+        print(json.dumps(summary, indent=2))
+        return
 
 
 _ROLE_IDENT_RE = re.compile(r"^[a-z_][a-z0-9_]*$")

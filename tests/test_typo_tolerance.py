@@ -7,30 +7,29 @@ import pytest
 
 from app.answering import MockLLMProvider, RAGOrchestrator
 from app.db import connect, create_tenant, migrate
-from app.embeddings import LocalEncoder
+from app.embeddings import OllamaEncoder
 from app.extraction import Source
 from app.ingestion import Ingestion
 from app.query_transform import QueryTransformer, correct_query
 from app.refinement import Refinement
-from app.retrieval import Retrieval, SQLiteIndex
+from app.retrieval import PgVectorIndex, Retrieval
 from app.settings import Settings
 from app.usage_accounting import AskCache
 from evaluation.typo_eval import run_benchmark
 
 
-def _seed_workspace(tmp_path):
-    db_path = tmp_path / "typo_rag.db"
-    migrate(db_path)
-    create_tenant(db_path, "AlphaCorp")
-    create_tenant(db_path, "BetaCorp")
-    with connect(db_path) as db:
+def _seed_workspace(pg_db):
+    migrate(pg_db.migrator_url)
+    create_tenant(pg_db.migrator_url, "AlphaCorp")
+    create_tenant(pg_db.migrator_url, "BetaCorp")
+    with connect(pg_db.migrator_url) as db:
         alpha = db.execute("SELECT id FROM tenants WHERE name='AlphaCorp'").fetchone()[0]
         beta = db.execute("SELECT id FROM tenants WHERE name='BetaCorp'").fetchone()[0]
 
     settings = Settings(chunk_size=600, overlap=80, contextual_retrieval=True)
-    enc = LocalEncoder(settings)
-    idx = SQLiteIndex()
-    ing = Ingestion(db_path, enc, settings, idx)
+    enc = OllamaEncoder(settings)
+    idx = PgVectorIndex(settings.dimension)
+    ing = Ingestion(pg_db.url, enc, settings, idx)
 
     alpha_docs = [
         ("admin_guide.txt", "What was the role of Admin: Company Admin manages workspace users, invites, and access.", {"topic": "admin"}),
@@ -54,8 +53,8 @@ def _seed_workspace(tmp_path):
         Source(["Zylophonics secret project vault key is BETA-ONLY-99."], {"topic": "secret"}),
         new=True,
     )
-    ret = Retrieval(db_path, enc, settings, idx)
-    return db_path, alpha, beta, ret
+    ret = Retrieval(pg_db.url, enc, settings, idx)
+    return pg_db.url, alpha, beta, ret
 
 
 @pytest.mark.parametrize(
@@ -98,8 +97,8 @@ def test_correction_safeguards_preserve_entities_ids_numbers_negation_and_ambigu
     assert amb_corr == []
 
 
-def test_typo_tolerant_retrieval_deduplication_and_grounded_qa(tmp_path):
-    db_path, alpha, beta, ret = _seed_workspace(tmp_path)
+def test_typo_tolerant_retrieval_deduplication_and_grounded_qa(pg_db):
+    _, alpha, beta, ret = _seed_workspace(pg_db)
     rag = RAGOrchestrator(ret, MockLLMProvider(), cache=AskCache())
 
     # 1. Correctly spelled baseline

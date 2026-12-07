@@ -1,1 +1,0 @@
-ALTER TABLE tenants ADD COLUMN corpus_version INTEGER NOT NULL DEFAULT 0;

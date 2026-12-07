@@ -1,6 +1,6 @@
 # Multi-Tenant Document Q&A System
 
-An enterprise multi-tenant Retrieval-Augmented Generation (RAG) and Document Intelligence platform engineered with **FastAPI**, **PostgreSQL 16 (Forced Row-Level Security)** / **SQLite**, **Redis 7**, a durable database-backed background worker, **Ollama** / OpenAI-compatible inference, and a **Next.js 16 + React 19 + TypeScript** console.
+An enterprise multi-tenant Retrieval-Augmented Generation (RAG) and Document Intelligence platform engineered with **FastAPI**, **PostgreSQL 16 + pgvector (Forced Row-Level Security & HNSW cosine index)**, **SQLAlchemy 2.x**, **Alembic**, **Redis 7**, a durable database-backed background worker, **Ollama (`nomic-embed-text` & `qwen2.5:3b`)** / OpenAI-compatible inference, and a **Next.js 16 + React 19 + TypeScript** console.
 
 ---
 
@@ -51,7 +51,7 @@ This platform implements strict server-derived tenant scoping from the HTTP boun
 - **Multi-Tenant Document Management:** Server-side tenant isolation on sync uploads (`POST /documents/upload`, `POST /v1/uploads`), async queued uploads (`POST /v1/jobs`), direct text ingestion (`POST /v1/documents`), listing, full reconstruction, metadata inspection, and atomic cascading deletion.
 - **Five Validated Document Formats:** Strict extension, MIME, size (`4 MB` default), character-cap (`500,000` default), magic-byte, UTF-8, OOXML zip-bomb (`_MAX_ARCHIVE_ENTRIES = 2000`, `_MAX_ARCHIVE_UNCOMPRESSED_BYTES = 50 MB`), and RFC 4180 CSV structural validation for **TXT**, **PDF**, **DOCX**, **PPTX**, and **CSV**.
 - **Page-Aware Recursive Chunking:** `RecursiveChunker` splits extracted page text cleanly along paragraph, sentence, and whitespace boundaries (`chunk_size = 1000`, `overlap = 120` defaults) with deterministic `uuid5` chunk IDs and tracked page numbers/character offsets.
-- **Dense Vector & BM25 Keyword Retrieval:** Supports offline concept-aware embeddings (`LocalEncoder`, 384-d) or Ollama embeddings (`OllamaEncoder`, `nomic-embed-text`) paired with SQLite/PostgreSQL normalized term postings (`BM25`).
+- **Dense Vector & BM25 Keyword Retrieval:** Active **Ollama `nomic-embed-text` (768-d)** embeddings (`OllamaEncoder`) stored in **PostgreSQL `pgvector`** (`vector(768)`) with an **HNSW cosine index** (`passages_vector_hnsw_cosine_idx`, `<=>` distance), paired with PostgreSQL normalized term postings (`BM25`).
 - **Hybrid Retrieval with Reciprocal Rank Fusion (RRF):** Combines dense and BM25 ranked lists (with optional multi-query, typo-correction, and contextual indexing expansions) via configurable weighted RRF (`rrf_k = 60`).
 - **Query Transformation & Reranking:** Grounded typo tolerance (`QA_TYPO_TOLERANCE`, preserving technical IDs and acronyms), synonym/acronym expansion, neighbor chunk expansion, deterministic `LexicalCrossEncoderReranker`, and optional isolated subprocess HuggingFace reranking (`app/pair_score.py`).
 - **Grounded LLM Generation & Citations:** Uses strict JSON schema prompts (`StructuredOutputValidator`), validates every chunk ID against tenant-scoped retrieved passages (`CitationValidator`), checks clause-level support (`GroundednessEvaluator`), and returns verbatim chunk excerpts and page numbers.
@@ -69,7 +69,7 @@ This platform implements strict server-derived tenant scoping from the HTTP boun
 
 - **Next.js Frontend & BFF (`frontend/`):** Renders the authenticated tenant workspace (`/dashboard`, `/documents`, `/ask`, `/users`, `/usage`, `/health`, `/login`, `/activate`, `/reset-password`) and Platform Console (`/platform`, `/platform/login`). Browser clients never hold raw backend bearer tokens; Next.js Route Handlers store tokens in `HttpOnly` `SameSite=Lax` cookies (`qa_session`, `qa_platform_session`), enforce same-origin CSRF checks, validate path segments, and forward requests over `QA_API_URL`.
 - **FastAPI Backend (`app/`):** Enforces bearer auth, RBAC, `TrustedHostMiddleware`, optional `CORSMiddleware`, request size limits (`RequestLimits`), rate limiting, document ingestion, hybrid search, RAG orchestration, usage accounting, and platform governance.
-- **Database Layer (`app/db.py`, `app/postgres.py`, `migrations/`):** Supports SQLite (`QA_DATABASE`) for lightweight local development/tests and PostgreSQL 16 (`QA_DATABASE_URL`) via SQLAlchemy connection pooling, Alembic migrations (`0001`–`0010`), `SECURITY DEFINER` auth/claim helpers, and `FORCE ROW LEVEL SECURITY`.
+- **Database Layer (`app/db.py`, `app/models.py`, `app/postgres.py`, `migrations/`):** Requires PostgreSQL 16 + `pgvector` (`QA_DATABASE_URL`) via SQLAlchemy 2.x ORM models and connection pooling, Alembic migrations (`0001`–`0011`), `SECURITY DEFINER` auth/claim helpers, and `FORCE ROW LEVEL SECURITY`. (Legacy SQLite runtime fallback and `LocalEncoder` have been permanently removed.)
 - **Background Worker (`app/jobs.py`) & Redis (`app/infrastructure.py`):** Processes asynchronous `/v1/jobs` uploads out-of-band and uses Redis (when configured) for rate limits, worker heartbeat freshness (`qa:worker:heartbeat`), and distributed `AskCache` synchronization.
 
 ### System Architecture
@@ -87,10 +87,10 @@ flowchart LR
     API --> Worker["Background Worker (python -m app.jobs)"]
     API --> RAG["RAG Orchestrator (Hybrid Search + Rerank + LLM)"]
     RAG --> LLM["LLM Provider (Mock / Ollama / OpenAI-compatible)"]
-    API --> Embed["Embedding Provider (LocalEncoder / OllamaEncoder)"]
+    API --> Embed["Embedding Provider (Ollama nomic-embed-text 768-d)"]
     Worker --> Embed
 
-    FastAPI --> DB[("PostgreSQL 16 Forced RLS / SQLite")]
+    FastAPI --> DB[("PostgreSQL 16 + pgvector HNSW (Forced RLS)")]
     Worker --> DB
     FastAPI --> Redis[("Redis 7 Cache, Rate Limits, Heartbeat")]
     Worker --> Redis
@@ -109,7 +109,7 @@ flowchart TD
     Claim --> Extract["Format Extraction (TXT, Isolated PDF subprocess, DOCX, PPTX, CSV)"]
     Extract --> Normalize["Normalize Text + Enforce QA_MAX_CHARS (500k)"]
     Normalize --> Chunk["RecursiveChunker (page-aware spans + optional contextual header)"]
-    Chunk --> Embed["embed_batches -> 384-d L2-normalized vectors"]
+    Chunk --> Embed["embed_batches -> Ollama nomic-embed-text 768-d L2-normalized vectors"]
     Embed --> Persist["Atomic DB Transaction: documents, chunks, ingestion, passages, postings + bump corpus_version"]
     Persist --> Invalidate["Invalidate tenant AskCache"]
 ```
@@ -167,10 +167,10 @@ sequenceDiagram
 | :--- | :--- |
 | **Backend** | Python 3.13 (`>=3.13,<3.15`), FastAPI, Pydantic v2, Uvicorn, HTTPX |
 | **Frontend** | Next.js 16 (App Router, Turbopack, standalone build), React 19, TypeScript 5, Tailwind CSS v4, TanStack Query, React Hook Form + Zod, Lucide icons, Recharts |
-| **Database & Migrations** | PostgreSQL 16 (`psycopg[binary]`, SQLAlchemy 2, Forced RLS), Alembic (`0001`–`0010`), SQLite 3 (local dev & unit tests) |
+| **Database & Migrations** | PostgreSQL 16 + `pgvector` (`vector(768)`, HNSW cosine index), SQLAlchemy 2.x (`psycopg[binary]`, Forced RLS), Alembic (`0001`–`0011`) |
 | **Authentication & Security** | Argon2id (`argon2-cffi`), SHA-256 token digests, HttpOnly cookies (`qa_session`, `qa_platform_session`), CSRF origin checks, `TrustedHostMiddleware`, `CORSMiddleware` |
-| **Retrieval & Parsing** | Hybrid Dense + BM25 + Weighted RRF, `LexicalCrossEncoderReranker`, optional isolated HF reranker (`app/pair_score.py`), `pypdf`, `python-docx`, `python-pptx`, `lxml`, stdlib `csv` |
-| **Embeddings** | Offline deterministic `LocalEncoder` (384-d) or `OllamaEncoder` (`nomic-embed-text`) |
+| **Retrieval & Parsing** | Hybrid `PgVectorIndex` + BM25 + Weighted RRF, `LexicalCrossEncoderReranker`, optional isolated HF reranker (`app/pair_score.py`), `pypdf`, `python-docx`, `python-pptx`, `lxml`, stdlib `csv` |
+| **Embeddings** | Ollama `OllamaEncoder` (`nomic-embed-text`, 768-d via `/api/embed`) |
 | **LLM Integration** | Provider abstraction (`MockLLMProvider`, `OpenAICompatibleProvider` for Ollama or hosted OpenAI-compatible APIs), `ModelRouter`, `CircuitBreaker`, `ConcurrencyLimiter` |
 | **Background Processing & Cache** | Durable DB `jobs` worker (`python -m app.jobs`), Redis 7 (`QA_ASK_CACHE`, rate limits, worker heartbeat) |
 | **Testing & Static Analysis** | Pytest, Ruff, Mypy, Pyright, Vitest, Testing Library, ESLint, `tsc`, k6 / Locust load scripts |
@@ -187,18 +187,18 @@ sequenceDiagram
 │   ├── answering.py                  # RAGOrchestrator, LLM providers, GroundednessEvaluator, CitationValidator
 │   ├── api.py                        # /v1/uploads, /documents/upload, /v1/search, /v1/ask, /query, /v1/jobs, /v1/usage
 │   ├── auth.py                       # Session tokens, Argon2id hashing, RBAC, invites, password resets, tenant keys
-│   ├── cli.py                        # CLI commands: bootstrap-owner, migration-check, create-tenant, ensure-runtime-role
+│   ├── cli.py                        # CLI commands: bootstrap-owner, ensure-runtime-role, reindex-embeddings, verify-embeddings
 │   ├── confidence.py                 # Signal calibration, conflict & ambiguity detection, abstention scoring
-│   ├── db.py                         # SQLite/PostgreSQL connection adapter, schema checks, SQLite migrations
-│   ├── embeddings.py                 # Tokenizer, LocalEncoder, OllamaEncoder, batch normalization
+│   ├── db.py                         # PostgreSQL connection enforcement, schema checks, tenant corpus_version helpers
+│   ├── embeddings.py                 # Tokenizer, OllamaEncoder (768-d), dimension verification, batch normalization
 │   ├── events.py                     # Request correlation context & structured JSON event/timer logs
 │   ├── extraction.py                 # Format validation & TXT/PDF/DOCX/PPTX/CSV extractors + RecursiveChunker
 │   ├── infrastructure.py             # Redis client, sliding-window rate limiting, aggregate usage queries
-│   ├── ingestion.py                  # Deduplication, contextual indexing, atomic persistence, corpus_version bumps
+│   ├── ingestion.py                  # Deduplication, contextual indexing, reembed_document, atomic persistence
 │   ├── jobs.py                       # Durable worker queue, leases, retries, Redis heartbeats, signal handling
 │   ├── llm_reliability.py            # CircuitBreaker, ConcurrencyLimiter, backoff, ProviderHealthRegistry
 │   ├── main.py                       # FastAPI app factory, security headers, core /documents CRUD & deletion
-│   ├── migrations/                   # SQLite schema migration SQL scripts (001_initial.sql .. 010_corpus_version.sql)
+│   ├── models.py                     # SQLAlchemy 2.x Declarative ORM models & pgvector.sqlalchemy.Vector(768)
 │   ├── numerical.py                  # Deterministic sum/difference/avg/min/max/ratio calculation verifier
 │   ├── pair_score.py                 # Subprocess cross-encoder scorer (optional torch + transformers)
 │   ├── pdf_worker.py                 # Isolated subprocess PDF extractor (prevents parser stalls in main process)
@@ -207,7 +207,7 @@ sequenceDiagram
 │   ├── query_transform.py            # Grounded typo tolerance, acronyms/synonyms, multi-query rewriting
 │   ├── refinement.py                 # Refinement request model & defaults
 │   ├── reranking.py                  # LexicalCrossEncoderReranker & HF subprocess dispatcher
-│   ├── retrieval.py                  # VectorStore, SQLiteIndex, BM25, RRF ranking, neighbor expansion
+│   ├── retrieval.py                  # VectorStore, PgVectorIndex (HNSW), BM25, RRF ranking, neighbor expansion
 │   ├── routing.py                    # Cost/latency/quality ModelRouter with circuit health awareness
 │   ├── settings.py                   # Pydantic v2 Settings & strict production runtime validator
 │   ├── structured_output.py          # Strict JSON parsing, markdown-fence repair, chunk-ID allowlist enforcement
@@ -220,7 +220,7 @@ sequenceDiagram
 │   ├── src/test/ & src/__tests__/    # Vitest setup & 20 frontend unit/security/UI behavior tests
 │   ├── Dockerfile                    # Standalone Node 20 multi-stage frontend image
 │   └── package.json                  # Frontend dependencies & scripts (lint, typecheck, test, build)
-├── migrations/                       # Alembic environment and PostgreSQL migrations (0001..0010)
+├── migrations/                       # Alembic environment and PostgreSQL migrations (0001..0011 pgvector HNSW)
 │   ├── env.py
 │   └── versions/                     # Documents, accounts, jobs, usage, Forced RLS, invites, governance, corpus_version
 ├── evaluation/                       # Reproducible retrieval, typo, multi-tenant, RAG, load, and Ollama benchmarks
@@ -240,9 +240,8 @@ sequenceDiagram
 ```
 
 - **`app/`**: FastAPI application factory, authentication/RBAC, multi-format extraction, ingestion, hybrid retrieval, reranking, grounded answer generation, usage accounting, worker, and admin CLI.
-- **`app/migrations/`**: Sequential SQLite SQL schema migrations (`001_initial.sql` through `010_corpus_version.sql`).
 - **`evaluation/`**: Offline retrieval, typo-tolerance, multi-tenant RAG, performance/load, and live Ollama evaluation scripts plus datasets.
-- **`migrations/`**: Alembic environment and PostgreSQL migration revisions (`0001_documents.py` through `0010_corpus_version.py`, including Forced RLS and `SECURITY DEFINER` database functions).
+- **`migrations/`**: Self-contained Alembic environment and PostgreSQL migration revisions (`0001_documents.py` through `0011_pgvector_hnsw.py`, including Forced RLS, `SECURITY DEFINER` database functions, and pgvector HNSW index).
 - **`scripts/`**: Synthetic multi-tenant demo seeder (`demo_setup.py`) and k6/Locust load-test scripts.
 - **`tests/`**: Automated pytest test suites covering API endpoints, format parsing, security, tenant isolation, PostgreSQL Forced RLS, Redis caching/heartbeats, and packaging.
 - **`frontend/`**: Next.js 16 App Router UI, reusable components, TypeScript client/types, BFF HttpOnly cookie authentication proxy, and Vitest test suite.
@@ -256,7 +255,7 @@ sequenceDiagram
 | :--- | :--- | :--- |
 | **Python** | `>=3.13,<3.15` (verified on `3.13.14`) | **Mandatory** |
 | **Node.js & npm** | Node.js `20.x` (used in CI & Dockerfile) | **Mandatory** for Next.js frontend |
-| **PostgreSQL** | PostgreSQL `16` (or local `initdb`/`pg_ctl`/`psql` binaries) | **Mandatory in production** (`FORCE ROW LEVEL SECURITY`); SQLite supported for local dev |
+| **PostgreSQL** | PostgreSQL `16` + `pgvector` (or local `initdb`/`pg_ctl`/`psql` binaries) | **Mandatory** (`FORCE ROW LEVEL SECURITY`, `pgvector` HNSW) |
 | **Redis** | Redis `7` (`redis-server` / `redis-cli`) | **Optional** in dev; **Mandatory in production** |
 | **Ollama** | Local Ollama server (`qwen2.5:3b` / `nomic-embed-text`) | **Optional** (required only for live local LLM / Ollama embedding mode) |
 | **Docker & Docker Compose** | Docker Engine + Compose v2 | **Optional** (alternative containerized setup) |
@@ -313,13 +312,11 @@ cd ..
 cp .env.example .env
 ```
 
-For quick local evaluation without an external LLM, `.env.example` defaults to `QA_DATABASE=data/qa.sqlite3`, `QA_PROVIDER=local`, and `QA_LLM_PROVIDER=mock`. To use a local Ollama model instead, set `QA_LLM_PROVIDER=local`, `QA_LLM_MODEL=qwen2.5:3b`, `QA_LLM_BASE_URL=http://127.0.0.1:11434/v1`, and `QA_CONFIDENCE_THRESHOLD=0.45` in `.env`, then ensure Ollama is running (`ollama pull qwen2.5:3b && ollama serve`).
+For PostgreSQL + pgvector runtime, `.env.example` configures `QA_DATABASE_URL`, `QA_PROVIDER=ollama`, `QA_MODEL=nomic-embed-text`, `QA_DIMENSION=768`, and `QA_VECTOR_BACKEND=pgvector`. Ensure Ollama has pulled both models (`ollama pull nomic-embed-text && ollama pull qwen2.5:3b`).
 
-### 6. Start PostgreSQL & Redis (Optional in Local Dev; Required for Full Postgres/Redis Mode)
+### 6. Start PostgreSQL (with pgvector) & Redis
 
-**SQLite Local Mode (default in `.env.example`):** No external DB process is required; `app.main` creates and migrates `data/qa.sqlite3` automatically at startup.
-
-**PostgreSQL 16 + Redis 7 via Docker Compose:**
+**PostgreSQL 16 + pgvector + Redis 7 via Docker Compose:**
 
 ```sh
 export POSTGRES_PASSWORD="CHANGE_ME_SUPERUSER_PASSWORD"
@@ -333,20 +330,32 @@ Or launch standalone Redis 7 for integration tests:
 docker compose -f compose.redis-test.yaml up -d --wait
 ```
 
-### 7. Run Alembic Migrations (PostgreSQL) & Role Provisioning
+### 7. Run Alembic Migrations (PostgreSQL + pgvector) & Role Provisioning
 
 When targeting PostgreSQL (`QA_DATABASE_URL=postgresql+psycopg://...`):
 
 ```sh
-# 1. Run Alembic migrations as the schema owner/superuser
-export QA_DATABASE_URL="postgresql+psycopg://qa:${POSTGRES_PASSWORD}@127.0.0.1:5432/qa"
+# 1. Run Alembic migrations (including 0011_pgvector_hnsw) as the schema owner/superuser
+export QA_DATABASE_URL="postgresql+psycopg://qa:${POSTGRES_PASSWORD}@127.0.0.1:5432/document_qa"
 .venv/bin/alembic upgrade head
 
 # 2. Provision the restricted non-superuser runtime role (qa_app)
 .venv/bin/python -m app.cli ensure-runtime-role
 
-# 3. Switch QA_DATABASE_URL to the restricted runtime role before starting API/worker
-export QA_DATABASE_URL="postgresql+psycopg://qa_app:${QA_DB_PASSWORD}@127.0.0.1:5432/qa"
+# 3. Verify live Ollama embedding connectivity & 768-d model dimension
+.venv/bin/python -m app.cli verify-embeddings
+
+# 4. Switch QA_DATABASE_URL to the restricted runtime role before starting API/worker
+export QA_DATABASE_URL="postgresql+psycopg://qa_app:${QA_DB_PASSWORD}@127.0.0.1:5432/document_qa"
+```
+
+Backup and rollback before destructive schema upgrades:
+
+```sh
+pg_dump -Fc -U qa -d document_qa > backup_pre_upgrade.dump
+# Rollback example if needed:
+# .venv/bin/alembic downgrade 0010_corpus_version
+# pg_restore --clean --if-exists -U qa -d document_qa backup_pre_upgrade.dump
 ```
 
 ### 8. Optional Seed Data or Platform Owner Bootstrap
@@ -411,13 +420,13 @@ All runtime settings default safely via `.env.example`. Production mode (`QA_ENV
 | Variable | Purpose | Required | Safe Example / Default |
 | :--- | :--- | :--- | :--- |
 | `QA_ENV` | Runtime mode (`development`, `test`, `production`) | Optional | `development` |
-| `QA_DATABASE` | SQLite file path when `QA_DATABASE_URL` is unset | Optional | `data/qa.sqlite3` |
-| `QA_DATABASE_URL` | PostgreSQL connection URL (`postgresql+psycopg://...`) | Prod Required | `postgresql+psycopg://qa_app:CHANGE_ME@127.0.0.1:5432/qa` |
+| `QA_DATABASE_URL` | Required PostgreSQL connection URL (`postgresql+psycopg://...`) | Required | `postgresql+psycopg://qa_app:CHANGE_ME@127.0.0.1:5432/document_qa` |
+| `QA_VECTOR_BACKEND` | Active vector index backend (`pgvector` required in runtime) | Required | `pgvector` |
 | `QA_DB_USER` | Restricted non-superuser PG runtime role | Prod / Compose | `qa_app` |
 | `QA_DB_PASSWORD` | Password for `QA_DB_USER` (`ensure-runtime-role`) | Compose / PG | `CHANGE_ME_RUNTIME_DB_PASSWORD` |
 | `POSTGRES_PASSWORD` | PG schema owner/superuser password (Compose `db`/`migrate` only) | Compose Only | `CHANGE_ME_SUPERUSER_DB_PASSWORD` |
-| `QA_PROVIDER` | Embedding backend (`local` or `ollama`) | Optional | `local` |
-| `QA_DIMENSION` | Embedding vector dimensionality (`8`–`4096`) | Optional | `384` |
+| `QA_PROVIDER` | Embedding backend (`ollama` active; `local` for offline tests) | Optional | `ollama` |
+| `QA_DIMENSION` | Embedding vector dimensionality (`8`–`4096`) | Optional | `768` |
 | `QA_MODEL` | Ollama embedding model name | Optional | `nomic-embed-text` |
 | `QA_OLLAMA_URL` | Ollama server base URL | Optional | `http://127.0.0.1:11434` |
 | `QA_BATCH_SIZE` | Embedding batch size (`1`–`256`) | Optional | `32` |
@@ -613,11 +622,11 @@ curl -X POST http://127.0.0.1:8000/query \
 ## Retrieval and RAG Design
 
 1. **Extraction & Chunking (`app/extraction.py`):** Validates magic bytes, UTF-8 encoding, archive compression bounds, PDF page limits (`<= 250`), PPTX slide limits (`<= 500`), and CSV delimiter/header consistency before splitting pages with `RecursiveChunker` (`chunk_size = 1000`, `overlap = 120`).
-2. **Contextual Retrieval & Embeddings (`app/ingestion.py`, `app/embeddings.py`):** When `QA_CONTEXTUAL_RETRIEVAL=1`, each chunk indexes an enriched contextual prefix (`[Document: <title> | Page: <n> | <metadata>] <prev_excerpt> <content>`) while storing clean unprefixed text in `passages.content`. `embed_batches()` verifies dimensions and L2-normalizes vectors (`LocalEncoder` or `OllamaEncoder`).
+2. **Contextual Retrieval & Embeddings (`app/ingestion.py`, `app/embeddings.py`):** When `QA_CONTEXTUAL_RETRIEVAL=1`, each chunk indexes an enriched contextual prefix (`[Document: <title> | Page: <n> | <metadata>] <prev_excerpt> <content>`) while storing clean unprefixed text in `passages.content`. `embed_batches()` verifies `768`-d vectors from `OllamaEncoder` (`nomic-embed-text`) and L2-normalizes them before storage.
 3. **Dense + BM25 + RRF (`app/retrieval.py`):** Runs vector cosine scoring alongside normalized BM25 postings, supports metadata filters (`title`, `filename`, `media_type`), and fuses candidate lists with weighted **Reciprocal Rank Fusion (`rrf_k = 60`)**.
 4. **Query Transformation & Reranking (`app/query_transform.py`, `app/reranking.py`):** Corrects typos grounded in tenant corpus terms (`QA_TYPO_CONFIDENCE_THRESHOLD = 0.78`) without corrupting IDs/acronyms, expands domain synonyms, and re-scores top hits using `LexicalCrossEncoderReranker` (default deterministic CPU scorer) or isolated `HuggingFaceCrossEncoderReranker`.
 5. **Context Assembly & Prompt Injection Defense (`app/answering.py`):** `ContextBuilder` budgets context tokens (`QA_CONTEXT_TOKENS = 3000`), deduplicates near-identical chunks, limits chunks per document, strips instruction-injection sentences matching `INSTRUCTION`, and filters records marked `metadata.status = superseded`.
-6. **Structured Generation, Citation & Groundedness Verification (`app/structured_output.py`, `app/answering.py`):** Enforces JSON schema compliance (`AnswerRequest` with `evidence_chunk_ids` restricted to selected chunks), reconciles citations in PostgreSQL/SQLite (`CitationValidator`), computes verified arithmetic operations when applicable (`app/numerical.py`), and checks sentence-level lexical/numeric alignment (`GroundednessEvaluator`) before deciding `supported`, `partially_supported`, `conflicting`, or `insufficient_evidence`.
+6. **Structured Generation, Citation & Groundedness Verification (`app/structured_output.py`, `app/answering.py`):** Enforces JSON schema compliance (`AnswerRequest` with `evidence_chunk_ids` restricted to selected chunks), reconciles citations in PostgreSQL (`CitationValidator`), computes verified arithmetic operations when applicable (`app/numerical.py`), and checks sentence-level lexical/numeric alignment (`GroundednessEvaluator`) before deciding `supported`, `partially_supported`, `conflicting`, or `insufficient_evidence`.
 7. **Confidence & Conflict Abstention (`app/confidence.py`):** Combines calibrated dense, BM25, RRF, reranker, and query-coverage scores (`assess_confidence`), flags contradictory numeric claims (`detect_conflict`) and ambiguous queries (`detect_ambiguity`), and forces abstention rather than returning speculative prose. While these guardrails substantially reduce unsupported claims, hallucinations cannot be guaranteed to be completely eliminated with open-weight or hosted generative models.
 
 ---
@@ -627,7 +636,7 @@ curl -X POST http://127.0.0.1:8000/query \
 - **Server-Derived Tenant Context:** Tenant IDs in client requests (`tenant_id` fields) are rejected (`extra="forbid"`) or ignored; every tenant operation uses the `tenant_id` resolved server-side from the authenticated session digest.
 - **Role-Based Access Control:** Enforces `system_owner` (isolated to `/v1/platform/*`), `company_admin`, `member`, and `reader` permissions across API dependencies and Next.js navigation/BFF routes.
 - **PostgreSQL Forced Row-Level Security (`migrations/versions/0005_rls_hardening.py`, `0008_...`):** Enables `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY` across tenant-scoped tables (`documents`, `chunks`, `ingestion`, `passages`, `postings`, `accounts`, `sessions`, `jobs`, `llm_usage`, `invites`, `tenant_key_sessions`). Pooled connections run under non-superuser `qa_app` (`NOSUPERUSER NOBYPASSRLS IN ROLE qa_runtime_role`) with transaction-local `SELECT set_config('app.tenant_id', %s, true)` cleared on every transaction. Authentication lookups (`qa_auth_session`, `qa_auth_login`) and worker claims (`qa_claim_job`) run via narrowly scoped `SECURITY DEFINER` PostgreSQL functions with locked `search_path = pg_catalog, public`.
-- **SQLite Development Compatibility:** SQLite connections apply explicit parameterized `WHERE tenant_id = ?` scoping across repository queries; DB-enforced RLS applies when running against PostgreSQL.
+- **Query-Time Tenant Isolation & Fail-Closed Health Checks:** All repository queries execute inside transaction-scoped tenant sessions, and `GET /health?verify_embeddings=true` validates live PostgreSQL, Redis, and Ollama `nomic-embed-text` (`768`-d) readiness without silent fallback.
 - **Secure Deletion:** Deleting a document removes its `jobs`, `postings`, `passages`, `ingestion`, `chunks`, and `documents` rows transactionally under tenant scoping, increments `corpus_version`, and evicts `AskCache` entries cleanly.
 - **Credentials & Cookies:** Passwords use Argon2id (`PasswordHasher`) with minimum 12-character validation on account creation/activation/reset and enforced `must_change_password` gates; API keys and session secrets are never committed (`.env` is gitignored, `validate_runtime_environment` blocks weak/placeholder secrets in production).
 
@@ -716,7 +725,7 @@ No static image screenshots are bundled in this repository. To inspect the runni
 ## Known Limitations
 
 - **No OCR for Scanned PDFs:** `pypdf` extracts embedded text streams only; image-only or encrypted PDFs are rejected (`422 EMPTY_EXTRACTION` / `INVALID_FILE_CONTENT`).
-- **SQLite vs. PostgreSQL RLS:** Local SQLite (`QA_DATABASE`) relies on parameterized `tenant_id` query filtering rather than database-level `FORCE ROW LEVEL SECURITY`, which requires PostgreSQL with the non-superuser `qa_app` role.
+- **Restricted Role Separation & RLS:** Production and local PostgreSQL deployments must run `uvicorn` and `python -m app.jobs` as the non-superuser `qa_app` role (never schema owner `qa` / `qa_migrator`) so `FORCE ROW LEVEL SECURITY` cannot be bypassed.
 - **Heuristic Inline Citation Anchoring:** Inline `[1]`, `[2]` sentence markers are attached post-generation by overlap matching against verified retrieved chunks; complex multi-hop synthesis with small 3B local models (`qwen2.5:3b`) is less reliable than larger hosted models.
 - **External Runtime Dependencies in Optional Paths:** Live hosted LLM verification (`OPENAI_API_KEY`), isolated HuggingFace cross-encoder scoring (`torch`/`transformers` in `app/pair_score.py`), Locust load tests, and full multi-container Docker Compose runtime depend on external credentials/services/packages not bundled in `requirements-dev.lock`.
 - **Browser Testing Scope:** Automated frontend tests (`20` Vitest specs) verify UI components, forms, RBAC gating, and BFF proxy helpers using mocked API clients; live browser UI testing is performed manually.
@@ -727,7 +736,6 @@ No static image screenshots are bundled in this repository. To inspect the runni
 
 The following enhancements are **planned** and not yet implemented:
 - **Planned:** OCR text-extraction fallback (e.g., Tesseract or Vision OCR) for scanned image-only PDFs.
-- **Planned:** Native `pgvector` HNSW/IVFFlat vector indexing in PostgreSQL alongside normalized chunk storage.
 - **Planned:** Server-Sent Events (SSE) token streaming from `/v1/ask` and `/query` to the Ask UI.
 - **Planned:** Enterprise SSO (OIDC/SAML) tenant identity federation.
 - **Planned:** End-to-end Playwright browser regression workflow in GitHub Actions against Docker Compose.

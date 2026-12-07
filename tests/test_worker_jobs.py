@@ -6,25 +6,24 @@ from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 import logging
 import os
-from pathlib import Path
 import signal
-import sqlite3
 import subprocess
 import sys
 import threading
 import time
 
 import httpx
+import psycopg
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from app.db import connect, create_tenant, migrate
-from app.embeddings import LocalEncoder
+from app.embeddings import OllamaEncoder
 from app.extraction import PipelineError
 from app.ingestion import Ingestion
 from app.jobs import process_one, run_worker, submit
 from app.main import create_app
-from app.retrieval import SQLiteIndex
+from app.retrieval import PgVectorIndex
 from app.settings import Settings
 
 
@@ -45,19 +44,20 @@ def _make_pdf(text: str) -> bytes:
     return buf.getvalue()
 
 
-def test_worker_processes_pdf_txt_transitions_attempts_and_isolation(tmp_path, caplog):
+def test_worker_processes_pdf_txt_transitions_attempts_and_isolation(pg_db, caplog):
     import secrets
     from uuid import uuid4
     from app.db import digest
     caplog.set_level(logging.INFO, logger="uvicorn.error.phase2")
-    db_path = tmp_path / "worker_ops.db"
-    migrate(db_path)
+    db_path = pg_db.url
+    migrator = pg_db.migrator_url
+    migrate(migrator)
     tokens = []
     for name in ("WorkerAlpha", "WorkerBeta"):
-        create_tenant(db_path, name)
+        create_tenant(migrator, name)
         tok = secrets.token_urlsafe(32)
         uid = str(uuid4())
-        with connect(db_path) as db:
+        with connect(migrator) as db:
             tid = db.execute("SELECT id FROM tenants WHERE name=?", (name,)).fetchone()[0]
             db.execute("INSERT INTO accounts(id, tenant_id, username, password_hash, role, status) VALUES (?, ?, 'owner', 'h', 'company_admin', 'active')", (uid, tid))
             db.execute("INSERT INTO sessions(digest, tenant_id, account_id, expires) VALUES (?, ?, ?, ?)", (digest(tok), tid, uid, int(time.time()) + 3600))
@@ -65,7 +65,7 @@ def test_worker_processes_pdf_txt_transitions_attempts_and_isolation(tmp_path, c
     key_a, key_b = tokens
     api = create_app(db_path)
     settings = Settings(chunk_size=500, overlap=50, contextual_retrieval=True)
-    ing = Ingestion(db_path, LocalEncoder(settings), settings, SQLiteIndex())
+    ing = Ingestion(db_path, OllamaEncoder(settings), settings, PgVectorIndex(settings.dimension))
 
     seen_processing_states: list[tuple[str, int]] = []
     orig_upload = ing.upload
@@ -124,16 +124,16 @@ def test_worker_processes_pdf_txt_transitions_attempts_and_isolation(tmp_path, c
     assert "42000 dollars" not in caplog.text
 
 
-def test_worker_retry_policy_permanent_failure_lease_recovery_and_dedup_race(tmp_path, caplog):
+def test_worker_retry_policy_permanent_failure_lease_recovery_and_dedup_race(pg_db, caplog):
     caplog.set_level(logging.INFO, logger="uvicorn.error.phase2")
-    db_path = tmp_path / "retries.db"
-    migrate(db_path)
-    create_tenant(db_path, "RetryTenant")
-    with connect(db_path) as db:
+    db_path = pg_db.url
+    migrate(pg_db.migrator_url)
+    create_tenant(pg_db.migrator_url, "RetryTenant")
+    with connect(pg_db.migrator_url) as db:
         tid = db.execute("SELECT id FROM tenants WHERE name='RetryTenant'").fetchone()[0]
 
     settings = Settings()
-    ing = Ingestion(db_path, LocalEncoder(settings), settings, SQLiteIndex())
+    ing = Ingestion(db_path, OllamaEncoder(settings), settings, PgVectorIndex(settings.dimension))
 
     # 1. Transient failure retries up to 3 attempts, then terminates as failed
     flaky = submit(db_path, tid, "flaky.txt", "text/plain", b"Transient payload content.")
@@ -143,21 +143,21 @@ def test_worker_retry_policy_permanent_failure_lease_recovery_and_dedup_race(tmp
         calls["n"] += 1
         raise RuntimeError("transient encoder failure")
 
-    ing_fail = Ingestion(db_path, LocalEncoder(settings), settings, SQLiteIndex())
+    ing_fail = Ingestion(db_path, OllamaEncoder(settings), settings, PgVectorIndex(settings.dimension))
     ing_fail.upload = fail_twice  # type: ignore[method-assign]
 
     assert process_one(db_path, ing_fail)
-    with connect(db_path) as db:
+    with connect(db_path, tenant_id=tid) as db:
         s1 = dict(db.execute("SELECT status, attempts, failure, length(payload) AS plen FROM jobs WHERE id=?", (flaky["id"],)).fetchone())
     assert s1["status"] == "pending" and s1["attempts"] == 1 and s1["failure"] == "[PROCESSING_FAILED] Processing error" and s1["plen"] > 0
 
     assert process_one(db_path, ing_fail)
-    with connect(db_path) as db:
+    with connect(db_path, tenant_id=tid) as db:
         s2 = dict(db.execute("SELECT status, attempts, failure, length(payload) AS plen FROM jobs WHERE id=?", (flaky["id"],)).fetchone())
     assert s2["status"] == "pending" and s2["attempts"] == 2 and s2["plen"] > 0
 
     assert process_one(db_path, ing_fail)
-    with connect(db_path) as db:
+    with connect(db_path, tenant_id=tid) as db:
         s3 = dict(db.execute("SELECT status, attempts, failure, payload FROM jobs WHERE id=?", (flaky["id"],)).fetchone())
     assert s3["status"] == "failed" and s3["attempts"] == 3 and s3["failure"] == "[PROCESSING_FAILED] Processing error" and s3["payload"] is None
     assert not process_one(db_path, ing_fail)
@@ -165,7 +165,7 @@ def test_worker_retry_policy_permanent_failure_lease_recovery_and_dedup_race(tmp
     # 2. Permanent extraction failure fails on attempt 1 with structured error code and actionable message
     bad_ext = submit(db_path, tid, "corrupt.pdf", "application/pdf", b"%PDF-1.4\nbroken")
     assert process_one(db_path, ing)
-    with connect(db_path) as db:
+    with connect(db_path, tenant_id=tid) as db:
         r_bad = dict(db.execute("SELECT status, attempts, failure, payload FROM jobs WHERE id=?", (bad_ext["id"],)).fetchone())
     assert (
         r_bad["status"] == "failed"
@@ -176,10 +176,10 @@ def test_worker_retry_policy_permanent_failure_lease_recovery_and_dedup_race(tmp
 
     # 3. Stale lease recovery
     stale = submit(db_path, tid, "stale.txt", "text/plain", b"Recovered stale document text.")
-    with connect(db_path) as db:
+    with connect(db_path, tenant_id=tid) as db:
         db.execute("UPDATE jobs SET status='processing', attempts=1, lease=? WHERE id=?", (int(time.time()) - 25, stale["id"]))
     assert process_one(db_path, ing)
-    with connect(db_path) as db:
+    with connect(db_path, tenant_id=tid) as db:
         r_stale = dict(db.execute("SELECT status, attempts, document_id FROM jobs WHERE id=?", (stale["id"],)).fetchone())
     assert r_stale["status"] == "completed" and r_stale["attempts"] == 2 and r_stale["document_id"] is not None
 
@@ -187,10 +187,10 @@ def test_worker_retry_policy_permanent_failure_lease_recovery_and_dedup_race(tmp
     dup_data = b"Duplicate race content."
     existing_doc = ing.upload(tid, "race.txt", "text/plain", dup_data)["document_id"]
     race_job = submit(db_path, tid, "race.txt", "text/plain", dup_data)
-    ing_409 = Ingestion(db_path, LocalEncoder(settings), settings, SQLiteIndex())
+    ing_409 = Ingestion(db_path, OllamaEncoder(settings), settings, PgVectorIndex(settings.dimension))
     ing_409.upload = lambda *args, **kwargs: (_ for _ in ()).throw(PipelineError(409, "Document already indexed"))  # type: ignore[method-assign]
     assert process_one(db_path, ing_409)
-    with connect(db_path) as db:
+    with connect(db_path, tenant_id=tid) as db:
         r_race = dict(db.execute("SELECT status, document_id, payload FROM jobs WHERE id=?", (race_job["id"],)).fetchone())
     assert r_race["status"] == "completed" and r_race["document_id"] == existing_doc and r_race["payload"] is None
     assert "job_lease_recovered" in caplog.text
@@ -198,38 +198,38 @@ def test_worker_retry_policy_permanent_failure_lease_recovery_and_dedup_race(tmp
     assert "job_failed" in caplog.text
 
 
-def test_worker_atomic_claim_exclusivity_under_concurrency(tmp_path):
-    db_path = tmp_path / "concurrent.db"
-    migrate(db_path)
-    create_tenant(db_path, "RaceTenant")
-    with connect(db_path) as db:
+def test_worker_atomic_claim_exclusivity_under_concurrency(pg_db):
+    db_path = pg_db.url
+    migrate(pg_db.migrator_url)
+    create_tenant(pg_db.migrator_url, "RaceTenant")
+    with connect(pg_db.migrator_url) as db:
         tid = db.execute("SELECT id FROM tenants WHERE name='RaceTenant'").fetchone()[0]
     submit(db_path, tid, "exclusive.txt", "text/plain", b"Single job claimed once across workers.")
     settings = Settings()
 
     def worker_tick(_i: int):
-        ing = Ingestion(db_path, LocalEncoder(settings), settings, SQLiteIndex())
+        ing = Ingestion(db_path, OllamaEncoder(settings), settings, PgVectorIndex(settings.dimension))
         return process_one(db_path, ing)
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         outcomes = list(pool.map(worker_tick, range(4)))
     assert outcomes.count(True) == 1 and outcomes.count(False) == 3
-    with connect(db_path) as db:
+    with connect(db_path, tenant_id=tid) as db:
         row = dict(db.execute("SELECT status, attempts FROM jobs").fetchone())
     assert row["status"] == "completed" and row["attempts"] == 1
 
 
-def test_worker_transient_db_recovery_and_graceful_shutdown(tmp_path, monkeypatch, caplog):
+def test_worker_transient_db_recovery_and_graceful_shutdown(pg_db, monkeypatch, caplog):
     caplog.set_level(logging.INFO, logger="uvicorn.error.phase2")
-    db_path = tmp_path / "resilient.db"
-    migrate(db_path)
-    create_tenant(db_path, "ResilientTenant")
-    with connect(db_path) as db:
+    db_path = pg_db.url
+    migrate(pg_db.migrator_url)
+    create_tenant(pg_db.migrator_url, "ResilientTenant")
+    with connect(pg_db.migrator_url) as db:
         tid = db.execute("SELECT id FROM tenants WHERE name='ResilientTenant'").fetchone()[0]
     job = submit(db_path, tid, "recover.txt", "text/plain", b"Database outage recovery policy text.")
 
     settings = Settings()
-    ing = Ingestion(db_path, LocalEncoder(settings), settings, SQLiteIndex())
+    ing = Ingestion(db_path, OllamaEncoder(settings), settings, PgVectorIndex(settings.dimension))
     stop_event = threading.Event()
     calls = {"n": 0}
     orig_process_one = process_one
@@ -237,7 +237,7 @@ def test_worker_transient_db_recovery_and_graceful_shutdown(tmp_path, monkeypatc
     def flaky_db_process(p, ingestion_inst):
         calls["n"] += 1
         if calls["n"] == 1:
-            raise sqlite3.OperationalError("simulated database connection reset")
+            raise psycopg.OperationalError("simulated database connection reset")
         res = orig_process_one(p, ingestion_inst)
         if not res:
             stop_event.set()
@@ -246,51 +246,79 @@ def test_worker_transient_db_recovery_and_graceful_shutdown(tmp_path, monkeypatc
     monkeypatch.setattr("app.jobs.process_one", flaky_db_process)
     run_worker(db_path, ing, poll_seconds=0.05, stop_event=stop_event, max_cycles=10, sleep_fn=lambda _s: None)
 
-    with connect(db_path) as db:
+    with connect(db_path, tenant_id=tid) as db:
         row = dict(db.execute("SELECT status, attempts, document_id FROM jobs WHERE id=?", (job["id"],)).fetchone())
     assert row["status"] == "completed" and row["attempts"] == 1 and row["document_id"] is not None
     assert "worker_transient_error" in caplog.text
 
 
-def test_worker_cli_subprocess_starts_processes_job_and_shuts_down_gracefully(tmp_path):
-    db_path = tmp_path / "cli_worker.db"
-    migrate(db_path)
-    create_tenant(db_path, "CliTenant")
-    with connect(db_path) as db:
-        tid = db.execute("SELECT id FROM tenants WHERE name='CliTenant'").fetchone()[0]
-    job = submit(db_path, tid, "cli.txt", "text/plain", b"Standalone python -m app.jobs verification text.")
+def test_worker_cli_subprocess_starts_processes_job_and_shuts_down_gracefully(mock_ollama_url):
+    import pytest
+    import secrets
+    import shutil
+    import tempfile
+    from app.cli import ensure_pg_runtime_role
 
-    env = {k: v for k, v in os.environ.items() if k not in ("QA_DATABASE_URL", "QA_REDIS_URL")} | {
-        "QA_DATABASE": str(db_path),
-        "QA_WORKER_POLL_SECONDS": "0.05",
-    }
-    proc = subprocess.Popen(
-        [sys.executable, "-m", "app.jobs"],
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-    )
-    try:
-        deadline = time.monotonic() + 10.0
-        completed = False
-        while time.monotonic() < deadline:
-            with connect(db_path) as db:
-                row = db.execute("SELECT status, attempts, document_id FROM jobs WHERE id=?", (job["id"],)).fetchone()
-                if row and row["status"] == "completed":
-                    completed = True
-                    break
-            time.sleep(0.1)
-        assert completed, "Worker subprocess did not complete pending job in time"
-        proc.send_signal(signal.SIGTERM)
-        out, _ = proc.communicate(timeout=10)
-        assert proc.returncode == 0
-        assert "worker_started" in out
-        assert "worker_db_connected" in out
-        assert "job_claimed" in out
-        assert "job_completed" in out
-        assert "worker_shutdown" in out
-    finally:
-        if proc.poll() is None:
-            proc.kill()
-            proc.communicate(timeout=5)
+    pg_bins = {n: shutil.which(n) or f"/opt/homebrew/bin/{n}" for n in ("initdb", "pg_ctl", "createdb")}
+    if not all(os.path.exists(p) for p in pg_bins.values()):
+        pytest.skip("PostgreSQL binaries unavailable")
+    with tempfile.TemporaryDirectory() as tmp:
+        pgdata = os.path.join(tmp, "pgdata_worker")
+        port = 55443
+        env_pg = os.environ | {"LC_ALL": "C"}
+        subprocess.run([pg_bins["initdb"], "-D", pgdata, "-U", "qa_migrator", "-A", "trust", "-E", "UTF8"], check=True, stdout=subprocess.DEVNULL, env=env_pg)
+        subprocess.run([pg_bins["pg_ctl"], "-D", pgdata, "-o", f"-p {port} -k {tmp}", "-l", os.path.join(tmp, "pg.log"), "start"], check=True, env=env_pg)
+        try:
+            subprocess.run([pg_bins["createdb"], "-h", "127.0.0.1", "-p", str(port), "-U", "qa_migrator", "qa_worker"], check=True)
+            migrator_url = f"postgresql+psycopg://qa_migrator@127.0.0.1:{port}/qa_worker"
+            subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], check=True, env=os.environ | {"QA_DATABASE_URL": migrator_url})
+            runtime_pw = secrets.token_urlsafe(16)
+            ensure_pg_runtime_role(migrator_url, "qa_app", runtime_pw)
+            runtime_url = f"postgresql+psycopg://qa_app:{runtime_pw}@127.0.0.1:{port}/qa_worker"
+
+            create_tenant(migrator_url, "CliTenant")
+            with connect(migrator_url) as db:
+                tid = db.execute("SELECT id FROM tenants WHERE name='CliTenant'").fetchone()[0]
+            job = submit(runtime_url, tid, "cli.txt", "text/plain", b"Standalone python -m app.jobs verification text.")
+
+            env = {k: v for k, v in os.environ.items() if k != "QA_REDIS_URL"} | {
+                "QA_DATABASE_URL": runtime_url,
+                "QA_PROVIDER": "ollama",
+                "QA_MODEL": "nomic-embed-text",
+                "QA_OLLAMA_URL": mock_ollama_url,
+                "QA_DIMENSION": "768",
+                "QA_VECTOR_BACKEND": "pgvector",
+                "QA_WORKER_POLL_SECONDS": "0.05",
+            }
+            proc = subprocess.Popen(
+                [sys.executable, "-m", "app.jobs"],
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+            try:
+                deadline = time.monotonic() + 15.0
+                completed = False
+                while time.monotonic() < deadline:
+                    with connect(runtime_url, tenant_id=tid) as db:
+                        row = db.execute("SELECT status, attempts, document_id FROM jobs WHERE id=?", (job["id"],)).fetchone()
+                        if row and row["status"] == "completed":
+                            completed = True
+                            break
+                    time.sleep(0.1)
+                assert completed, "Worker subprocess did not complete pending job in time"
+                proc.send_signal(signal.SIGTERM)
+                out, _ = proc.communicate(timeout=10)
+                assert proc.returncode == 0
+                assert "worker_started" in out
+                assert "worker_db_connected" in out
+                assert "job_claimed" in out
+                assert "job_completed" in out
+                assert "worker_shutdown" in out
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.communicate(timeout=5)
+        finally:
+            subprocess.run([pg_bins["pg_ctl"], "-D", pgdata, "stop", "-m", "immediate"], check=False, stdout=subprocess.DEVNULL)

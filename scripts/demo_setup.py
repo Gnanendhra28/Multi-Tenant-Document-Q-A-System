@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 from uuid import uuid4
 
@@ -11,10 +12,10 @@ from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from app.auth import hasher
-from app.db import bootstrap_platform_owner, connect, create_tenant, migrate
-from app.embeddings import LocalEncoder
+from app.db import bootstrap_platform_owner, connect, create_tenant, database_path, load_project_dotenv, migrate
+from app.embeddings import OllamaEncoder
 from app.ingestion import Ingestion
-from app.retrieval import SQLiteIndex
+from app.retrieval import PgVectorIndex
 from app.settings import Settings
 
 
@@ -41,17 +42,23 @@ def _build_demo_pdf() -> bytes:
     return buf.getvalue()
 
 
-def seed_demo(demo_dir: Path) -> dict:
+def seed_demo(
+    demo_dir: Path,
+    database_url: str | None = None,
+    *,
+    runtime_url: str | None = None,
+    ollama_url: str | None = None,
+) -> dict:
+    load_project_dotenv()
     demo_dir.mkdir(parents=True, exist_ok=True)
-    db_path = demo_dir / "demo.db"
-    if db_path.exists():
-        db_path.unlink()
-    migrate(db_path)
+    migrator = database_url or os.getenv("QA_MIGRATOR_DATABASE_URL") or database_path()
+    app_url = runtime_url or os.getenv("QA_DATABASE_URL") or migrator
+    migrate(migrator)
 
-    acme_key = create_tenant(db_path, "AcmeDemo")
-    beta_key = create_tenant(db_path, "BetaDemo")
+    acme_key = create_tenant(migrator, "AcmeDemo")
+    beta_key = create_tenant(migrator, "BetaDemo")
 
-    with connect(db_path) as db:
+    with connect(migrator) as db:
         acme_id = db.execute("SELECT id FROM tenants WHERE name=?", ("AcmeDemo",)).fetchone()[0]
         beta_id = db.execute("SELECT id FROM tenants WHERE name=?", ("BetaDemo",)).fetchone()[0]
 
@@ -66,10 +73,12 @@ def seed_demo(demo_dir: Path) -> dict:
                 "INSERT INTO accounts(id, tenant_id, username, password_hash, role, status, must_change_password) VALUES (?,?,?,?,?,'active',0)",
                 (str(uuid4()), tid, uname, hasher.hash(pw), role),
             )
-    bootstrap_platform_owner(db_path, "system.owner", hasher.hash("PlatformOwnerPass2026!"))
+        has_owner = db.execute("SELECT 1 FROM platform_accounts").fetchone() is not None
+    if not has_owner:
+        bootstrap_platform_owner(migrator, "system.owner", hasher.hash("PlatformOwnerPass2026!"))
 
-    settings = Settings()
-    ing = Ingestion(db_path, LocalEncoder(settings), settings, SQLiteIndex())
+    settings = Settings(ollama_url=ollama_url) if ollama_url else Settings()
+    ing = Ingestion(app_url, OllamaEncoder(settings), settings, PgVectorIndex(settings.dimension))
 
     handbook_pdf = demo_dir / "acme-employee-handbook.pdf"
     handbook_pdf.write_bytes(_build_demo_pdf())
@@ -86,7 +95,7 @@ def seed_demo(demo_dir: Path) -> dict:
     )
 
     return {
-        "database": str(db_path),
+        "database": app_url.split("@")[-1],
         "upload_pdf_path": str(handbook_pdf),
         "tenants": {
             "AcmeDemo": {"id": acme_id, "admin_key_preview": acme_key[:8] + "..."},

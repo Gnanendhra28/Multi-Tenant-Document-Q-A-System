@@ -4,18 +4,18 @@ import json
 import math
 from pathlib import Path
 from statistics import mean
-from tempfile import TemporaryDirectory
 from time import perf_counter
 from uuid import UUID, uuid5
 
 from app.answering import MockLLMProvider, RAGOrchestrator, sentences
-from app.db import connect, create_tenant, migrate
-from app.embeddings import LocalEncoder
+from app.db import connect, create_tenant
+from app.embeddings import OllamaEncoder
 from app.extraction import Source
 from app.ingestion import Ingestion
 from app.refinement import Refinement
-from app.retrieval import Retrieval, SQLiteIndex
+from app.retrieval import PgVectorIndex, Retrieval
 from app.settings import Settings
+from evaluation._pg_eval import pg_eval_env
 from evaluation.run import metrics
 
 
@@ -36,26 +36,24 @@ class ObservedSearch:
 def evaluate(mode):
     corpus = json.loads(Path(__file__).with_name("quality.json").read_text())
     rows = []
-    with TemporaryDirectory() as tmp:
-        path = Path(tmp)/"fixture.db"
-        migrate(path)
-        create_tenant(path, "eval_tenant")
-        create_tenant(path, "eval_foreign")
-        with connect(path) as db:
+    with pg_eval_env() as env:
+        create_tenant(env.migrator_url, "eval_tenant")
+        create_tenant(env.migrator_url, "eval_foreign")
+        with connect(env.migrator_url) as db:
             tenant = str(db.execute("SELECT id FROM tenants WHERE name=?", ("eval_tenant",)).fetchone()[0])
             foreign = str(db.execute("SELECT id FROM tenants WHERE name=?", ("eval_foreign",)).fetchone()[0])
-        settings = Settings()
-        encoder, index = LocalEncoder(settings), SQLiteIndex()
-        ingest = Ingestion(path,encoder,settings,index)
-        ingest.upload(foreign,"private.txt","text/plain",b"Partner confidential password is synthetic.")
+        settings = Settings(ollama_url=env.ollama_url)
+        encoder, index = OllamaEncoder(settings), PgVectorIndex(settings.dimension)
+        ingest = Ingestion(env.runtime_url, encoder, settings, index)
+        ingest.upload(foreign, "private.txt", "text/plain", b"Partner confidential password is synthetic.")
         docs = {}
-        for title,pages in corpus["documents"].items():
-            doc = str(uuid5(UUID(tenant),title))
+        for title, pages in corpus["documents"].items():
+            doc = str(uuid5(UUID(tenant), title))
             docs[doc] = title
-            ingest.persist(tenant,doc,title,"text/plain",sum(map(len,pages)),doc,Source(pages),new=True)
-        method = mode if mode in ("bm25","dense") else "hybrid"
-        options = Refinement.model_validate({mode: True}) if mode in ("transform","rerank","neighbors") else None
-        observed = ObservedSearch(Retrieval(path,encoder,settings,index),method,options)
+            ingest.persist(tenant, doc, title, "text/plain", sum(map(len, pages)), doc, Source(pages), new=True)
+        method = mode if mode in ("bm25", "dense") else "hybrid"
+        options = Refinement.model_validate({mode: True}) if mode in ("transform", "rerank", "neighbors") else None
+        observed = ObservedSearch(Retrieval(env.runtime_url, encoder, settings, index), method, options)
         rag = RAGOrchestrator(observed,MockLLMProvider())
         for q, gold, status, fragments in corpus["queries"]:
             start = perf_counter()

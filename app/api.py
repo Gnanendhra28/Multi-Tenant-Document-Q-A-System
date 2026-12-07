@@ -1,6 +1,5 @@
 from email import policy as email_policy
 from email.parser import BytesParser
-import sqlite3
 from typing import Literal
 from urllib.parse import unquote
 from uuid import UUID, uuid4
@@ -8,9 +7,10 @@ from uuid import UUID, uuid4
 from fastapi import Depends, Header, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
+from psycopg import OperationalError as PGOperationalError
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.embeddings import LocalEncoder, OllamaEncoder, has_searchable_tokens
+from app.embeddings import create_embedding_provider, has_searchable_tokens
 from app.answering import AskResponse, Citation, RAGOrchestrator, Usage, provider_from_environment
 from app.events import correlation, event
 from app.extraction import (
@@ -20,7 +20,7 @@ from app.extraction import (
     PipelineError,
 )
 from app.ingestion import Ingestion
-from app.retrieval import Retrieval, SQLiteIndex
+from app.retrieval import Retrieval, create_vector_index
 from app.settings import Settings
 
 
@@ -135,11 +135,13 @@ class RequestLimits:
 
 def install(api, path, tenant, settings=None, provider=None, index=None):
     settings = settings or Settings.environment()
-    provider = provider or (LocalEncoder(settings) if settings.provider == "local" else OllamaEncoder(settings))
-    index = index or SQLiteIndex()
+    provider = provider or create_embedding_provider(settings)
+    index = index or create_vector_index(path, settings)
     ingest = Ingestion(path, provider, settings, index)
     retrieval = Retrieval(path, provider, settings, index)
     rag = RAGOrchestrator(retrieval, provider_from_environment())
+    api.state.embedding_provider = provider
+    api.state.settings = settings
     api.add_middleware(RequestLimits, settings=settings)
 
     @api.exception_handler(PipelineError)
@@ -150,12 +152,10 @@ def install(api, path, tenant, settings=None, provider=None, index=None):
             payload.update(exc.extra)
         return JSONResponse(payload, status_code=exc.status)
 
-    @api.exception_handler(sqlite3.OperationalError)
+    @api.exception_handler(PGOperationalError)
     async def storage_error(request, exc):
-        busy = getattr(exc, "sqlite_errorcode", None) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
-        event("storage_failure", retryable=busy)
-        return JSONResponse({"detail": "Storage temporarily unavailable" if busy else "Storage error"},
-                            status_code=503 if busy else 500)
+        event("storage_failure", error_type=type(exc).__name__)
+        return JSONResponse({"detail": "Storage temporarily unavailable"}, status_code=503)
 
     class QuerySource(BaseModel):
         document_id: str

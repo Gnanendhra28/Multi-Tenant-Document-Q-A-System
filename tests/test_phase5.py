@@ -10,36 +10,35 @@ import pytest
 from app.answering import ContextBuilder, MockLLMProvider, RAGOrchestrator
 from app.confidence import assess_confidence, detect_ambiguity, detect_conflict
 from app.db import connect, create_tenant, migrate
-from app.embeddings import LocalEncoder
+from app.embeddings import OllamaEncoder
 from app.extraction import Source
 from app.ingestion import Ingestion
 from app.main import create_app
 from app.query_transform import QueryTransformer
 from app.refinement import Refinement
 from app.reranking import HuggingFaceCrossEncoderReranker, LexicalCrossEncoderReranker, rerank_hits
-from app.retrieval import Retrieval, SQLiteIndex, deduplicate_hits, rank
+from app.retrieval import PgVectorIndex, Retrieval, deduplicate_hits, rank
 from app.settings import Settings
 from evaluation.framework import evaluate_dataset
 
 
-def _setup_tenants(tmp_path):
+def _setup_tenants(pg_db):
     import secrets
     import time
-    path = tmp_path / "phase5.db"
-    migrate(path)
+    migrate(pg_db.migrator_url)
     from app.db import digest
     keys, tenants = [], []
     for name in ("TenantAlpha", "TenantBeta"):
-        create_tenant(path, name)
+        create_tenant(pg_db.migrator_url, name)
         tok = secrets.token_urlsafe(32)
         uid = str(uuid4())
-        with connect(path) as db:
+        with connect(pg_db.migrator_url) as db:
             tid = db.execute("SELECT id FROM tenants WHERE name=?", (name,)).fetchone()[0]
             db.execute("INSERT INTO accounts(id, tenant_id, username, password_hash, role, status) VALUES (?, ?, 'owner', 'h', 'company_admin', 'active')", (uid, tid))
             db.execute("INSERT INTO sessions(digest, tenant_id, account_id, expires) VALUES (?, ?, ?, ?)", (digest(tok), tid, uid, int(time.time()) + 3600))
             tenants.append(tid)
             keys.append(tok)
-    return path, keys, tenants
+    return pg_db.url, keys, tenants
 
 
 def test_weighted_rrf_and_deduplication():
@@ -61,10 +60,10 @@ def test_weighted_rrf_and_deduplication():
     assert [h["chunk_id"] for h in deduped] == ["1", "4"]
 
 
-def test_contextual_retrieval_preserves_verbatim_citations(tmp_path):
-    path, _, (tenant, _) = _setup_tenants(tmp_path)
+def test_contextual_retrieval_preserves_verbatim_citations(pg_db):
+    path, _, (tenant, _) = _setup_tenants(pg_db)
     settings = Settings(contextual_retrieval=True)
-    enc, idx = LocalEncoder(settings), SQLiteIndex()
+    enc, idx = OllamaEncoder(settings), PgVectorIndex(settings.dimension)
     ing = Ingestion(path, enc, settings, idx)
 
     doc_id = str(uuid4())
@@ -85,10 +84,10 @@ def test_contextual_retrieval_preserves_verbatim_citations(tmp_path):
     assert ans.citations[0].excerpt == "Monthly fee is 55 dollars total."
 
 
-def test_metadata_filtering_and_tenant_isolation(tmp_path):
-    path, _, (alpha, beta) = _setup_tenants(tmp_path)
+def test_metadata_filtering_and_tenant_isolation(pg_db):
+    path, _, (alpha, beta) = _setup_tenants(pg_db)
     s = Settings()
-    enc, idx = LocalEncoder(s), SQLiteIndex()
+    enc, idx = OllamaEncoder(s), PgVectorIndex(s.dimension)
     ing = Ingestion(path, enc, s, idx)
 
     doc_eng = str(uuid4())
@@ -226,8 +225,8 @@ def test_confidence_conflict_ambiguity_and_thresholds():
     assert weak_conf.reason == "below_confidence_threshold"
 
 
-def test_api_adversarial_refinements_and_cross_tenant_isolation(tmp_path, monkeypatch):
-    path, keys, tenants = _setup_tenants(tmp_path)
+def test_api_adversarial_refinements_and_cross_tenant_isolation(pg_db, monkeypatch):
+    path, keys, tenants = _setup_tenants(pg_db)
     monkeypatch.setenv("QA_LLM_PROVIDER", "mock")
     api = create_app(path)
 

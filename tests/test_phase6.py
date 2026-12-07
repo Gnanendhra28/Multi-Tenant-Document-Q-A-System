@@ -16,7 +16,7 @@ from app.answering import (
     Citation,
 )
 from app.db import connect, create_tenant, migrate
-from app.embeddings import LocalEncoder
+from app.embeddings import OllamaEncoder
 from app.ingestion import Ingestion
 from app.llm_reliability import (
     CircuitBreaker,
@@ -28,7 +28,7 @@ from app.llm_reliability import (
 from app.main import create_app
 from app.numerical import compute_verified_numerical
 from app.refinement import Refinement
-from app.retrieval import Retrieval, SQLiteIndex
+from app.retrieval import PgVectorIndex, Retrieval
 from app.routing import ModelRouter, ModelSpec, classify_task
 from app.settings import Settings
 from app.structured_output import StructuredOutputValidator
@@ -37,23 +37,22 @@ from app.usage_accounting import AskCache, estimate_cost_usd, record_usage, usag
 from evaluation.phase6_eval import run_track
 
 
-def _setup(tmp_path):
+def _setup(pg_db):
     import secrets
     from app.db import digest
-    path = tmp_path / "phase6.db"
-    migrate(path)
+    migrate(pg_db.migrator_url)
     keys, tenants = [], []
     for n in ("AlphaCorp", "BetaCorp"):
-        create_tenant(path, n)
+        create_tenant(pg_db.migrator_url, n)
         tok = secrets.token_urlsafe(32)
         uid = str(uuid4())
-        with connect(path) as db:
+        with connect(pg_db.migrator_url) as db:
             tid = db.execute("SELECT id FROM tenants WHERE name=?", (n,)).fetchone()[0]
             db.execute("INSERT INTO accounts(id, tenant_id, username, password_hash, role, status) VALUES (?, ?, 'owner', 'h', 'company_admin', 'active')", (uid, tid))
             db.execute("INSERT INTO sessions(digest, tenant_id, account_id, expires) VALUES (?, ?, ?, ?)", (digest(tok), tid, uid, int(time.time()) + 3600))
             tenants.append(tid)
             keys.append(tok)
-    return path, keys, tenants
+    return pg_db.url, keys, tenants
 
 
 def test_structured_output_validation_and_repair():
@@ -99,7 +98,7 @@ def test_structured_output_validation_and_repair():
         httpx.post = orig_post
 
 
-def test_local_provider_defaults_and_no_mock_routing_fallback(monkeypatch, tmp_path):
+def test_local_provider_defaults_and_no_mock_routing_fallback(monkeypatch, pg_db):
     from app.answering import provider_from_environment
 
     monkeypatch.setenv("QA_LLM_PROVIDER", "local")
@@ -129,21 +128,20 @@ def test_local_provider_defaults_and_no_mock_routing_fallback(monkeypatch, tmp_p
     # When local endpoint is unavailable, /v1/ask returns 503 instead of silently falling back to MockLLMProvider
     import secrets
     from app.db import digest
-    path = tmp_path / "unavail.db"
-    migrate(path)
-    create_tenant(path, "LocalCorp")
+    migrate(pg_db.migrator_url)
+    create_tenant(pg_db.migrator_url, "LocalCorp")
     key = secrets.token_urlsafe(32)
     uid = str(uuid4())
-    with connect(path) as db:
+    with connect(pg_db.migrator_url) as db:
         tid = db.execute("SELECT id FROM tenants").fetchone()[0]
         db.execute("INSERT INTO accounts(id, tenant_id, username, password_hash, role, status) VALUES (?, ?, 'owner', 'h', 'company_admin', 'active')", (uid, tid))
         db.execute("INSERT INTO sessions(digest, tenant_id, account_id, expires) VALUES (?, ?, ?, ?)", (digest(key), tid, uid, int(time.time()) + 3600))
     s = Settings()
-    Ingestion(path, LocalEncoder(s), s, SQLiteIndex()).upload(tid, "p.txt", "text/plain", b"Annual leave is 20 days.")
+    Ingestion(pg_db.url, OllamaEncoder(s), s, PgVectorIndex(s.dimension)).upload(tid, "p.txt", "text/plain", b"Annual leave is 20 days.")
     monkeypatch.setenv("QA_LLM_BASE_URL", "http://127.0.0.1:1/v1")
     monkeypatch.setenv("QA_LLM_RETRIES", "0")
     monkeypatch.setenv("QA_LLM_CONNECT_TIMEOUT", "0.2")
-    api = create_app(path)
+    api = create_app(pg_db.url)
 
     async def check_503():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url="http://test") as client:
@@ -339,8 +337,8 @@ def test_model_routing_policies_and_controlled_failure():
     assert no_model.selected is None and no_model.abstain_recommended is True
 
 
-def test_usage_accounting_rbac_cross_tenant_and_failure_recording(tmp_path, monkeypatch):
-    path, keys, tenants = _setup(tmp_path)
+def test_usage_accounting_rbac_cross_tenant_and_failure_recording(pg_db, monkeypatch):
+    path, keys, tenants = _setup(pg_db)
     monkeypatch.setenv("QA_LLM_PROVIDER", "mock")
     monkeypatch.setenv("QA_MODEL_PRICING_JSON", json.dumps({"gpt-4o-mini": {"input_per_1k": 0.001, "output_per_1k": 0.002}}))
     assert estimate_cost_usd("gpt-4o-mini", 1000, 500, provider="openai") == pytest.approx(0.002)
@@ -391,10 +389,10 @@ def test_usage_accounting_rbac_cross_tenant_and_failure_recording(tmp_path, monk
     assert summary["recent"][0]["error_code"] == "timeout"
 
 
-def test_ask_cache_tenant_isolation_and_invalidation(tmp_path):
-    path, _, (tenant_a, tenant_b) = _setup(tmp_path)
+def test_ask_cache_tenant_isolation_and_invalidation(pg_db):
+    path, _, (tenant_a, tenant_b) = _setup(pg_db)
     s = Settings()
-    enc, idx = LocalEncoder(s), SQLiteIndex()
+    enc, idx = OllamaEncoder(s), PgVectorIndex(s.dimension)
     ing = Ingestion(path, enc, s, idx)
     ing.upload(tenant_a, "a.txt", "text/plain", b"Annual leave is 20 days.")
     ing.upload(tenant_b, "b.txt", "text/plain", b"Annual leave is 99 days.")

@@ -67,7 +67,7 @@ def test_uploaded_instructions_and_citation_scope(platform, monkeypatch):
             hits = (await c.post("/v1/search",headers=auth[0],json={"query":"leave"})).json()
             foreign = (await c.post("/v1/search",headers=auth[1],json={"query":"leave"})).json()[0]
             hit = hits[0]
-            with connect(path) as db:
+            with connect(path, tenant_id=tenants[0]) as db:
                 for ids, evidence in [
                     ([],hits), (["fabricated"],hits), ([hit["chunk_id"]]*2,hits), ([hit["chunk_id"]],[]),
                     ([foreign["chunk_id"]],[foreign]),

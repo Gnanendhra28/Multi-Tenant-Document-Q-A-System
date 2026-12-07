@@ -4,32 +4,45 @@ import asyncio
 from collections import defaultdict
 import json
 import math
-from pathlib import Path
-from tempfile import TemporaryDirectory
+import os
 from time import perf_counter
 from uuid import uuid4
 
 import httpx
 
-from app.db import create_tenant, database_path, migrate
-from app.embeddings import LocalEncoder
+from app.auth import digest
+from app.db import connect, create_tenant, database_path
+from app.embeddings import OllamaEncoder
 from app.ingestion import Ingestion
 from app.jobs import process_one
 from app.main import create_app
-from app.retrieval import SQLiteIndex
+from app.retrieval import PgVectorIndex
 from app.settings import Settings
+from evaluation._pg_eval import pg_eval_env
 
 
-async def run(path, documents, concurrency):
-    migrate(path)
-    token = create_tenant(path,str(uuid4()))
-    headers = {"Authorization":"Bearer "+token}
-    settings = Settings()
-    ingestion = Ingestion(path,LocalEncoder(settings),settings,SQLiteIndex())
+async def run(runtime_url, documents, concurrency, *, migrator_url=None, ollama_url=None):
+    admin_url = migrator_url or runtime_url
+    create_tenant(admin_url, str(uuid4()))
+    token = f"bench-{uuid4()}"
+    with connect(admin_url) as db:
+        tenant_id = db.execute("SELECT id FROM tenants ORDER BY name DESC LIMIT 1").fetchone()[0]
+        acct_id = str(uuid4())
+        db.execute(
+            "INSERT INTO accounts(id, tenant_id, username, password_hash, role, status, must_change_password) VALUES (?,?,?,?,?,?,0)",
+            (acct_id, tenant_id, f"bench-{uuid4().hex[:8]}", "unused", "company_admin", "active"),
+        )
+        db.execute(
+            "INSERT INTO sessions(digest, tenant_id, account_id, expires) VALUES (?,?,?,?)",
+            (digest(token), tenant_id, acct_id, int(perf_counter()) + 1_800_000_000),
+        )
+    headers = {"Authorization": "Bearer " + token}
+    settings = Settings(ollama_url=ollama_url) if ollama_url else Settings()
+    ingestion = Ingestion(runtime_url, OllamaEncoder(settings), settings, PgVectorIndex(settings.dimension))
     timings = defaultdict(list)
     errors = 0
     gate = asyncio.Semaphore(concurrency)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(path)),base_url="http://test",headers=headers) as api:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(runtime_url)), base_url="http://test", headers=headers) as api:
         async def call(stage,method,url,**kwargs):
             nonlocal errors
             async with gate:
@@ -42,7 +55,7 @@ async def run(path, documents, concurrency):
                                     content=(f"Policy {i} allows {i+1} leave days. "*100).encode()) for i in range(documents)))
         t = perf_counter()
         count = 0
-        while process_one(path,ingestion):
+        while process_one(runtime_url, ingestion):
             count += 1
         worker_rate = count/(perf_counter()-t)
         for stage,method,url,kwargs in [
@@ -68,6 +81,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if min(args.documents,args.concurrency)<1:
         parser.error("Positive workload sizes required")
-    with TemporaryDirectory() as root:
-        path = database_path() if args.configured_db else Path(root)/"bench.db"
-        print(json.dumps(asyncio.run(run(path,args.documents,args.concurrency)),indent=2))
+    if args.configured_db:
+        migrator_url = os.getenv("QA_MIGRATOR_DATABASE_URL") or database_path()
+        print(json.dumps(asyncio.run(run(database_path(), args.documents, args.concurrency, migrator_url=migrator_url)), indent=2))
+    else:
+        with pg_eval_env() as env:
+            print(json.dumps(asyncio.run(run(env.runtime_url, args.documents, args.concurrency, migrator_url=env.migrator_url, ollama_url=env.ollama_url)), indent=2))

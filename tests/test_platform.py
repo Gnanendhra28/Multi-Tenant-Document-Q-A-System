@@ -1,40 +1,38 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
-import sqlite3
-from pathlib import Path
 from uuid import uuid4
 
 import httpx
+import psycopg
 import pytest
 
 from app.db import connect, create_tenant, digest, migrate
-from app.embeddings import LocalEncoder, embed_batches
+from app.embeddings import OllamaEncoder, embed_batches
 from app.extraction import PipelineError
 from app.ingestion import Ingestion
 from app.main import create_app
-from app.retrieval import Retrieval, SQLiteIndex, bm25
+from app.retrieval import PgVectorIndex, Retrieval, bm25
 from app.settings import Settings
 from test_extraction import sample_pdf
 
 
 @pytest.fixture
-def platform(tmp_path):
+def platform(pg_db):
     import secrets
     import time
-    path = tmp_path / "qa.db"
-    migrate(path)
+    migrate(pg_db.migrator_url)
     keys, tenants = [], []
     for name in ("Acme", "Brook"):
-        create_tenant(path, name)
+        create_tenant(pg_db.migrator_url, name)
         tok = secrets.token_urlsafe(32)
         uid = str(uuid4())
-        with connect(path) as db:
+        with connect(pg_db.migrator_url) as db:
             tid = db.execute("SELECT id FROM tenants WHERE name=?", (name,)).fetchone()[0]
             db.execute("INSERT INTO accounts(id, tenant_id, username, password_hash, role, status) VALUES (?, ?, 'owner', 'h', 'company_admin', 'active')", (uid, tid))
             db.execute("INSERT INTO sessions(digest, tenant_id, account_id, expires) VALUES (?, ?, ?, ?)", (digest(tok), tid, uid, int(time.time()) + 3600))
             tenants.append(tid)
             keys.append(tok)
-    return path, keys, tenants
+    return pg_db.url, keys, tenants
 
 
 def test_api_isolation(platform):
@@ -84,65 +82,66 @@ def test_api_isolation(platform):
     asyncio.run(run())
 
 
-def test_v1_migration_and_legacy_index(tmp_path):
-    path = tmp_path / "legacy.db"
-    with sqlite3.connect(path) as db:
-        db.executescript(Path("app/migrations/001_initial.sql").read_text())
-        db.execute("PRAGMA user_version=1")
-    create_tenant(path, "original")
-    with connect(path) as db:
-        tenant = db.execute("SELECT id FROM tenants").fetchone()[0]
-        doc = str(uuid4())
+def test_alembic_migration_and_index_existing(pg_db):
+    migrate(pg_db.migrator_url)
+    create_tenant(pg_db.migrator_url, "original")
+    with connect(pg_db.migrator_url) as db:
+        tenant = db.execute("SELECT id FROM tenants WHERE name=?", ("original",)).fetchone()[0]
+    doc = str(uuid4())
+    with connect(pg_db.url, tenant_id=tenant) as db:
         db.execute("INSERT INTO documents(id,tenant_id,title) VALUES (?,?,?)", (doc, tenant, "Handbook"))
-        db.execute("INSERT INTO chunks VALUES (?,?,0,?)", (tenant, doc, "vacation policy"))
-    migrate(path)
-    migrate(path)
-    s, index = Settings(), SQLiteIndex()
-    provider = LocalEncoder(s)
-    ingest = Ingestion(path, provider, s, index)
+        db.execute("INSERT INTO chunks(tenant_id,document_id,position,content) VALUES (?,?,0,?)", (tenant, doc, "vacation policy"))
+    migrate(pg_db.migrator_url)
+    s = Settings()
+    index = PgVectorIndex(s.dimension)
+    provider = OllamaEncoder(s)
+    ingest = Ingestion(pg_db.url, provider, s, index)
     assert ingest.metadata(tenant, doc)["status"] == "unindexed"
     ingest.index_existing(tenant, doc)
-    search = Retrieval(path, provider, s, index)
+    search = Retrieval(pg_db.url, provider, s, index)
     assert search.search(tenant, "holiday", "dense")[0]["document_id"] == doc
 
 
 def test_storage_scope(platform):
     path, _, (a, b) = platform
-    s, index = Settings(), SQLiteIndex()
-    provider = LocalEncoder(s)
+    s = Settings()
+    index = PgVectorIndex(s.dimension)
+    provider = OllamaEncoder(s)
     ing = Ingestion(path, provider, s, index)
     ing.upload(a, "public.txt", "text/plain", b"salary policy")
-    with connect(path) as db:
+    with connect(path, tenant_id=a) as db:
         original = bm25(db, a, "salary", 5)
     ing.upload(b, "private.txt", "text/plain", b"salary salary classified")
-    with connect(path) as db:
+    with connect(path, tenant_id=a) as db:
         assert bm25(db, a, "classified", 5) == []
         assert bm25(db, a, "salary", 5) == original
         vector, = embed_batches(provider, s, ["classified"])
         assert {pid for pid, _ in index.dense(db, a, provider.identity, vector, 20)} == {original[0][0]}
+    with connect(path, tenant_id=b) as db:
         foreign_id = bm25(db, b, "classified", 5)[0][0]
-        with pytest.raises(sqlite3.IntegrityError):
+    with connect(path, tenant_id=a) as db:
+        with pytest.raises(psycopg.IntegrityError):
             db.execute("INSERT INTO postings VALUES (?, 'foreign', ?, 1)", (a, foreign_id))
 
 
 def test_partial_failure_rolls_back(platform):
     path, _, (tenant, _) = platform
-    s = Settings(chunk_size=32, overlap=0, batch_size=1, dimension=8)
+    s = Settings(chunk_size=32, overlap=0, batch_size=1)
     class Partial:
-        identity = "mock"
+        identity = f"mock:test:{s.dimension}"
         calls = 0
         def embed(self, texts):
             self.calls += 1
-            return [[1]*8] if self.calls == 1 else []
-    class BrokenIndex(SQLiteIndex):
+            return [[1.0] * s.dimension] if self.calls == 1 else []
+    class BrokenIndex(PgVectorIndex):
         def write(self, db, tenant, doc, passages, vectors):
             super().write(db, tenant, doc, passages, vectors)
             raise RuntimeError("interrupted")
-    for provider, index, error in [(Partial(), SQLiteIndex(), PipelineError),
-                                   (LocalEncoder(s), BrokenIndex(), RuntimeError)]:
+    for provider, index, error in [(Partial(), PgVectorIndex(s.dimension), PipelineError),
+                                   (OllamaEncoder(s), BrokenIndex(s.dimension), RuntimeError)]:
         with pytest.raises(error):
             Ingestion(path, provider, s, index).upload(tenant, "x.txt", "text/plain", b"text " * 30)
-        with connect(path) as db:
+        with connect(path, tenant_id=tenant) as db:
             for table in ("documents", "chunks", "ingestion", "passages", "postings"):
                 assert db.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0
 
@@ -150,7 +149,7 @@ def test_partial_failure_rolls_back(platform):
 def test_duplicate_race(platform):
     path, _, (tenant, _) = platform
     s = Settings()
-    ing = Ingestion(path, LocalEncoder(s), s, SQLiteIndex())
+    ing = Ingestion(path, OllamaEncoder(s), s, PgVectorIndex(s.dimension))
     def upload(i):
         try:
             ing.upload(tenant, f"{i}.txt", "text/plain", b"same")

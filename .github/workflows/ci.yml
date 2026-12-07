@@ -22,10 +22,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: Install PostgreSQL server binaries and Redis CLI
+      - name: Install PostgreSQL server binaries, pgvector, and Redis CLI
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends postgresql redis-tools
+          PG_VER="$(pg_lsclusters -h | awk 'NR==1{print $1}')"
+          sudo apt-get install -y --no-install-recommends "postgresql-${PG_VER}-pgvector"
           PG_BIN_DIR="$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -n 1)"
           echo "$PG_BIN_DIR" >> "$GITHUB_PATH"
       - name: Install locked Python dependencies and static analysis tools

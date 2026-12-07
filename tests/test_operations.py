@@ -9,27 +9,28 @@ from fastapi import HTTPException
 from redis import ConnectionError
 
 from app.db import connect, create_tenant, digest, migrate
-from app.embeddings import LocalEncoder
+from app.embeddings import OllamaEncoder
 from app.ingestion import Ingestion
 from app.infrastructure import limit, usage
 from app.jobs import process_one
 from app.main import create_app
-from app.retrieval import SQLiteIndex
+from app.retrieval import PgVectorIndex
 from app.settings import Settings
 
 
-def test_accounts_worker_and_isolation(tmp_path):
+def test_accounts_worker_and_isolation(pg_db):
     import secrets
     from app.auth import hasher
-    path = os.getenv("QA_TEST_DATABASE_URL") or tmp_path/"ops.db"
-    migrate(path)
-    names = [str(uuid4()),str(uuid4())]
+    migrator = pg_db.migrator_url
+    path = pg_db.url
+    migrate(migrator)
+    names = [str(uuid4()), str(uuid4())]
     tokens = []
     for idx, n in enumerate(names):
-        create_tenant(path, n)
+        create_tenant(migrator, n)
         uid = str(uuid4())
         tok = secrets.token_urlsafe(32)
-        with connect(path) as db:
+        with connect(migrator) as db:
             tid = db.execute("SELECT id FROM tenants WHERE name=?", (n,)).fetchone()[0]
             db.execute("INSERT INTO accounts(id, tenant_id, username, password_hash, role, status) VALUES (?, ?, 'company_admin', ?, 'company_admin', 'active')", (uid, tid, hasher.hash("example-passphrase-12345")))
             if idx == 1:
@@ -38,7 +39,7 @@ def test_accounts_worker_and_isolation(tmp_path):
     other = {"Authorization": "Bearer " + tokens[1]}
     app = create_app(path)
     settings = Settings()
-    ingestion = Ingestion(path,LocalEncoder(settings),settings,SQLiteIndex())
+    ingestion = Ingestion(path, OllamaEncoder(settings), settings, PgVectorIndex(settings.dimension))
 
     async def run():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url="http://test") as c:
@@ -76,7 +77,7 @@ def test_accounts_worker_and_isolation(tmp_path):
                 ans = await c.post("/v1/ask",headers=headers,json={"question":"Annual leave days?"})
                 assert ans.json()["answer"] == "Annual leave is 20 days. [1]"
                 if role=="member":
-                    with connect(path) as db:
+                    with connect(migrator) as db:
                         db.execute("UPDATE sessions SET expires=? WHERE digest=?",(int(time())-1,digest(token)))
                 else:
                     assert (await c.post("/v1/logout",headers=headers)).status_code == 200
@@ -85,7 +86,7 @@ def test_accounts_worker_and_isolation(tmp_path):
     asyncio.run(run())
 
 
-def test_cache_and_rate_failure(tmp_path,monkeypatch):
+def test_cache_and_rate_failure(pg_db, monkeypatch):
     class Cache(dict):
         def setex(self,key,ttl,value):
             self[key]=value
@@ -93,34 +94,32 @@ def test_cache_and_rate_failure(tmp_path,monkeypatch):
             raise ConnectionError()
     cache = Cache(initial="1")
     monkeypatch.setattr("app.infrastructure.client",lambda:cache)
-    path = tmp_path/"cache.db"
-    migrate(path)
+    migrate(pg_db.migrator_url)
     for tenant in ("alpha","beta"):
-        usage(path,tenant)
+        usage(pg_db.url, tenant)
         assert any(key.startswith("qa:usage:"+tenant+":") for key in cache)
     with pytest.raises(HTTPException) as error:
         limit("alpha","member")
     assert error.value.status_code == 503
 
 
-def test_job_crash_recovery_and_failure(tmp_path):
+def test_job_crash_recovery_and_failure(pg_db):
     from app.jobs import submit
-    path = tmp_path/"queue.db"
-    migrate(path)
-    create_tenant(path,"O'Brien")
-    with connect(path) as db:
-        tenant = db.execute("SELECT id FROM tenants WHERE name=?",("O'Brien",)).fetchone()[0]
+    migrate(pg_db.migrator_url)
+    create_tenant(pg_db.migrator_url, "O'Brien")
+    with connect(pg_db.migrator_url) as db:
+        tenant = db.execute("SELECT id FROM tenants WHERE name=?", ("O'Brien",)).fetchone()[0]
     settings = Settings()
-    ingest = Ingestion(path,LocalEncoder(settings),settings,SQLiteIndex())
+    ingest = Ingestion(pg_db.url, OllamaEncoder(settings), settings, PgVectorIndex(settings.dimension))
     data = b"Policy 123."
-    job = submit(path,tenant,"p.txt","text/plain",data)
-    doc = ingest.upload(tenant,"p.txt","text/plain",data)
-    with connect(path) as db:
-        db.execute("UPDATE jobs SET status='processing',attempts=1,lease=0 WHERE tenant_id=? AND id=?",(tenant,job["id"]))
-    assert process_one(path,ingest)
-    bad = submit(path,tenant,"bad.txt","text/plain",b" ")
-    assert process_one(path,ingest)
-    with connect(path) as db:
-        assert tuple(db.execute("SELECT status,payload,document_id FROM jobs WHERE tenant_id=? AND id=?",(tenant,job["id"])).fetchone()) == ("completed",None,doc["document_id"])
-        assert tuple(db.execute("SELECT status,payload FROM jobs WHERE tenant_id=? AND id=?",(tenant,bad["id"])).fetchone()) == ("failed",None)
-    assert not process_one(path,ingest)
+    job = submit(pg_db.url, tenant, "p.txt", "text/plain", data)
+    doc = ingest.upload(tenant, "p.txt", "text/plain", data)
+    with connect(pg_db.url, tenant_id=tenant) as db:
+        db.execute("UPDATE jobs SET status='processing',attempts=1,lease=0 WHERE tenant_id=? AND id=?", (tenant, job["id"]))
+    assert process_one(pg_db.url, ingest)
+    bad = submit(pg_db.url, tenant, "bad.txt", "text/plain", b" ")
+    assert process_one(pg_db.url, ingest)
+    with connect(pg_db.url, tenant_id=tenant) as db:
+        assert tuple(db.execute("SELECT status,payload,document_id FROM jobs WHERE tenant_id=? AND id=?", (tenant, job["id"])).fetchone()) == ("completed", None, doc["document_id"])
+        assert tuple(db.execute("SELECT status,payload FROM jobs WHERE tenant_id=? AND id=?", (tenant, bad["id"])).fetchone()) == ("failed", None)
+    assert not process_one(pg_db.url, ingest)

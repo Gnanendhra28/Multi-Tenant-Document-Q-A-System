@@ -2,29 +2,27 @@
 import json
 from pathlib import Path
 from uuid import UUID
-from tempfile import TemporaryDirectory
 
 from app.answering import ContextBuilder, MockLLMProvider, RAGOrchestrator
-from app.db import connect, migrate
-from app.embeddings import LocalEncoder
+from app.db import connect
+from app.embeddings import OllamaEncoder
 from app.ingestion import Ingestion
-from app.retrieval import Retrieval, SQLiteIndex
+from app.retrieval import PgVectorIndex, Retrieval
 from app.settings import Settings
+from evaluation._pg_eval import pg_eval_env
 
 
 def run():
     cases = json.loads(Path(__file__).with_name("answers.json").read_text())
     correct = abstentions = valid = 0
-    with TemporaryDirectory() as directory:
-        path = Path(directory) / "answers.db"
-        migrate(path)
-        settings = Settings()
-        encoder, index = LocalEncoder(settings), SQLiteIndex()
-        ingestion = Ingestion(path, encoder, settings, index)
-        rag = RAGOrchestrator(Retrieval(path, encoder, settings, index), MockLLMProvider(), ContextBuilder())
+    with pg_eval_env() as env:
+        settings = Settings(ollama_url=env.ollama_url)
+        encoder, index = OllamaEncoder(settings), PgVectorIndex(settings.dimension)
+        ingestion = Ingestion(env.runtime_url, encoder, settings, index)
+        rag = RAGOrchestrator(Retrieval(env.runtime_url, encoder, settings, index), MockLLMProvider(), ContextBuilder())
         for i, case in enumerate(cases):
             tenant = str(UUID(int=i+1))
-            with connect(path) as db:
+            with connect(env.migrator_url) as db:
                 db.execute("INSERT INTO tenants(id, name, key_hash) VALUES (?,?,?)", (tenant,tenant,tenant))
             sources = case["evidence"]
             if isinstance(sources,str):
