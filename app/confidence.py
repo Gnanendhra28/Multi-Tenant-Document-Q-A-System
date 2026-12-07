@@ -277,7 +277,7 @@ def assess_confidence(
             rrf_scores.append(min(1.0, non_rerank_contrib / max_possible))
 
     q_tokens_raw = set(content_tokens(question))
-    q_tokens = set()
+    q_tokens: set[str] = set()
     for tok in q_tokens_raw:
         if "_" in tok or "-" in tok:
             q_tokens.update(p for p in re.split(r"[_-]+", tok) if len(p) > 1 or p.isdigit())
